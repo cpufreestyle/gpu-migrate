@@ -355,10 +355,17 @@ _COL_W_NAME = 180
 # 下限 = 装得下该列的列头与最宽可能内容(见 §189 的样本), 再加 4px 呼吸;
 # 上限 = 表格实占减去其余固定列的下限合计, 保证**每一列都还看得见**。
 _COL_W_MIN_PAD = 4          # 存档列宽的下限余量
-# Treeview 单元格里文字离列左右边界的留白合计(像素)。ttk 的主题把
-# 单元格 padding 藏在 style 里, 没有公开常量, 这里取一个保守值:
-# 少裁 2px 只是名字尾巴少露一点, 多裁 2px 就可能把最后一个字切两半。
-_TREE_CELL_PAD_X = 8
+# Treeview 单元格里文字离列边界的留白(像素)。ttk 把单元格 padding 藏
+# 在 style 里, 没有公开常量(style.lookup("Treeview","padding") 实测是
+# 空串), 只能量: 按正确顺序建面板(root -> _apply_fluent_theme ->
+# Treeview)之后抓屏量墨迹起点, 文字左内边距实测 **10.7 逻辑 px**
+# (墨迹起点 x=12.74, 单元格外框 x=2)。
+#
+# 右边没有对称的留白 —— Treeview 自己会把超宽文字**裁在列界内**
+# (实测 "M"*40 量宽 440px, 墨迹止于 x=191.8, 列右界 202), 所以右边
+# 只需要留一点安全余量, 防最后一个字贴着列边被切掉半笔。
+_TREE_CELL_PAD_X = 12
+_TREE_CELL_PAD_RIGHT = 2
 # 量不出像素时按显示列宽估: 9pt 的 Segoe UI 里一个拉丁列约 7px,
 # 中文(全角)算两列(约 14px)。只用于**退化路径**, 真有 Tk 实例时
 # 一律走 Font.measure 的真值。
@@ -928,9 +935,15 @@ def _clip_to_px(text, max_px):
 
     §189 把列宽按内容量重排之后, 长进程名(实测 232px)在 1040/900/722/650
     四档窗宽下**全部被裁** —— 列宽本身是够的(所有列都在视口内, §191),
-    裁的是**文字**: Treeview 不做省略, 装不下的尾巴直接画到单元格外面,
-    于是它要么被下一列的数字盖住, 要么干脆不见 —— 用户看到的进程名是
-    半个, 却查不出是哪半个。
+    裁的是**文字**。
+
+    更正上一轮的判断: 按正确顺序建面板(root -> _apply_fluent_theme ->
+    Treeview)之后抓屏量墨迹, Treeview **不会**把超宽文字画到隔壁列里
+    —— 它自己在列界内硬切("M"*40 量宽 440px, 墨迹止于 x=191.8, 列右界
+    202; pid 列一个像素都没被改动)。上一轮"两列叠字"的结论是探针把
+    _apply_fluent_theme 跑在 tk.Tk() 之前、字体没落到真 root 上造成的
+    假象。真缺陷是**硬切**: 名字齐刷刷断在一个字中间, 没有任何提示说
+    它被截过 —— 用户看到的进程名是半个, 却查不出是哪半个。
 
     Tk 的 Treeview 没有 text-overflow 这类东西, 省略号只能自己拼。
     这里按像素量, 不按字符数: 中文一个字两个列宽, 拉丁一个(见
@@ -953,8 +966,10 @@ def _clip_to_px(text, max_px):
         # 这一步也得先判"装不装得下" —— 否则短名字(装得下的)也会被
         # 裁上省略号, 反而比不裁更糟。
         return _clip_to_cols(text, max_px)
-    # 省略号本身占位: 末尾留 3 个 ASCII 点的宽度。
-    ell = "..."
+    # 省略号本身占位。用 U+2026(单个 …), 与 _fit_text 同一个字形:
+    # ASCII 的三个点要 3 个字符宽(实测 11px), … 只占一个(~5px) ——
+    # 同样预算下能多留一倍的名字。
+    ell = u"…"
     ell_px = _text_px(ell)
     if not ell_px:
         return _clip_to_cols(text, max_px)
@@ -980,7 +995,7 @@ def _clip_to_cols(text, max_px):
     中文 2 列按 14px 估。
     """
     import unicodedata
-    ell = "..."
+    ell = u"…"
     # 先判"装不装得下": 装得下就原样返回, 不加省略号 ——
     # 否则短名字(本来好好的)也会被裁, 反而比不裁更糟。
     cols = 0
@@ -990,8 +1005,8 @@ def _clip_to_cols(text, max_px):
         cols += 2 if unicodedata.east_asian_width(ch) in "WF" else 1
     if cols * _COL_PX_EST <= max_px:
         return text
-    # 省略号占 3 列。
-    budget_cols = max(0, int(max_px // _COL_PX_EST) - 3)
+    # 省略号占 1 列(U+2026 是单个字符)。
+    budget_cols = max(0, int(max_px // _COL_PX_EST) - 1)
     if budget_cols <= 0:
         return ell
     out = ""
@@ -1012,8 +1027,10 @@ def _tree_col_px(tree, col):
     """某一列的**文字可用**像素宽 (列宽减去单元格内边距)。
 
     Treeview 的 column width 是整个单元格宽, 文字实际能用的还要减掉
-    主题给的 padding(实测 ttk 的 Treeview 单元格左右各留几像素,
-    减去之后才知道文字在哪儿断)。减不下就当 0 —— 调用方据此"不裁"。
+    左边那道内边距。**两侧不对称**: 左边实测 10.7px(见
+    _TREE_CELL_PAD_X 的注释), 右边没有对称留白 —— Treeview 自己会把
+    超宽文字裁在列界内, 只留 2px 防最后一个字贴边被切半笔。按对称
+    算会白扔 10px 的名字。减不下就当 0 —— 调用方据此"不裁"。
     """
     try:
         width = int(tree.column(col, "width"))
@@ -1021,10 +1038,11 @@ def _tree_col_px(tree, col):
         return 0
     if width <= 1:
         return 0
-    # 单元格左右内边距合计。ttk 的 Treeview 没有公开这个数, 取一个
-    # 保守值: 宁可少裁 2 个像素(名字尾巴少露一点), 也不裁过头把
-    # 文字推进下一列的领地。
-    pad = _TREE_CELL_PAD_X
+    # 左内边距 + 右侧安全余量。左边是实测的 10.7px(取 12 留一点富余),
+    # 右边 Treeview 自己会裁, 只留 2px 防最后一个字贴边被切半笔。
+    # 不把左右当成对称留白: 实测右边没有那个留白(墨迹可以画到列右界
+    # 前 1px), 按对称算会白扔 10px 的名字。
+    pad = _TREE_CELL_PAD_X + _TREE_CELL_PAD_RIGHT
     avail = width - pad
     return avail if avail > 0 else 0
 
@@ -1033,10 +1051,10 @@ def _reclip_tree_names(tree, full_names):
     """按**当前** name 列宽重新裁一遍已插入的行(§192)。
 
     列宽会随窗口变(§191 的 <Configure>), 而插入时裁过的名字是按
-    **那一刻**的列宽算的: 窗口拖窄之后列宽小了一圈, 行里的名字却
-    还是按老宽度裁出来的结果 —— 装不下, 就画到隔壁列里去, 于是
-    进程名和 PID / GPU% 叠在一起(§192 报的那个症状)。拖宽也一样:
-    名字还是那个短名, 白白浪费一截。
+    **那一刻**的列宽算的: 窗口拖窄之后列宽小了一圈, 行里的名字还是
+    按老宽度裁出来的结果 —— 装不下, Treeview 就在列界内再硬切一刀,
+    于是省略号也没了(§192 修的那个症状)。拖宽也一样: 名字还是那个
+    短名, 白白浪费一截。
 
     所以原始名字要留着(按 pid 索引), 列宽一变就重裁一次。
     问不到列宽就什么都不做(裁不动比裁错好)。
@@ -1165,16 +1183,25 @@ def _bind_tip(widget, text):
     return state
 
 
-def _bind_tree_tip(tree, col, text):
-    """给 ttk.Treeview 的某一列列头挂悬停解释。
+def _bind_tree_tip(tree, col, text, cell_of=None):
+    """给 ttk.Treeview 的某一列挂悬停解释(表头) / 全名(数据格)。
 
     Treeview 的列头不是独立 widget, 拿不到可以直接绑 Enter 的东西;
     heading 名称之外的整个表头区都要经过一次 Motion 分发。鼠标移进
     列头时才弹, 移开即收, 与卡片 tooltip 同一套延迟。
+
+    原来的版本只查 identify_column, **不查区域**: 鼠标停在数据行上
+    (同一列的格子) 也会弹列头那句解释 —— 用户想看某个数字是什么
+    意思, 弹出来的却是"进程名"的解释, 而真正想要的信息(被省略号
+    截掉的全名)反而没有。所以这里按 identify_region 分流:
+    表头 -> 列头解释; 数据格 -> cell_of(row_values) 的返回文本。
+
+    cell_of 收的是**整行 values**(不是单元格文本): 名字列存的是裁过的
+    短名, 全名只有调用方按 pid 查得到(见 _refresh_tree 的 _full_names)。
     """
-    if not text:
+    if not text and cell_of is None:
         return
-    state = {"win": None, "after": None, "col": col}
+    state = {"win": None, "after": None, "col": col, "pending": None}
 
     def _hide(_event=None):
         if state["after"] is not None:
@@ -1194,49 +1221,91 @@ def _bind_tree_tip(tree, col, text):
     def _show(_event=None):
         if state["win"] is not None or not tree.winfo_exists():
             return
+        body = state["pending"] or text
+        if not body:
+            return
         try:
             win = tk.Toplevel(tree)
             state["win"] = win
             win.wm_overrideredirect(True)
             win.wm_attributes("-topmost", True)
             win.configure(bg=_LINE)
-            tk.Label(win, text=text, bg=_PANEL_BG, fg=_FG,
+            tk.Label(win, text=body, bg=_PANEL_BG, fg=_FG,
                      font=_FONT_UI, justify="left",
                      wraplength=_TIP_WRAP_PX,
                      padx=_TIP_PAD_X, pady=_TIP_PAD_Y).pack()
             # 列头没有现成 bbox: 取列在表内的 x 偏移, y 贴表格顶边。
-            x = tree.winfo_rootx() + (tree.column(col, "width") or 0)
-            y = tree.winfo_rooty()
+            # 数据格有 bbox(单元格矩形), 用它定位到光标所在行。
+            box = state.get("box")
+            if box:
+                x = tree.winfo_rootx() + box[0]
+                y = tree.winfo_rooty() + box[1] + box[3] + _TIP_GAP_Y
+            else:
+                x = tree.winfo_rootx() + (tree.column(col, "width") or 0)
+                y = tree.winfo_rooty()
             w = win.winfo_reqwidth()
             sw = win.winfo_screenwidth()
+            sh = win.winfo_screenheight()
             if x + w + _TIP_EDGE_GAP > sw:
                 x = max(0, sw - w - _TIP_EDGE_GAP)
+            if y + win.winfo_reqheight() + _TIP_EDGE_GAP > sh:
+                y = max(0, sh - win.winfo_reqheight() - _TIP_EDGE_GAP)
             win.wm_geometry("+%d+%d" % (x, y))
         except Exception:
             _hide()
 
     def _motion(event):
-        # identify_column 返回 '#N'; 表头之外(行区/空白)一律不当列头
         ident = tree.identify_column(event.x)
         if not ident.startswith("#"):
+            state["pending"] = None
             _hide()
             return
         try:
             idx = int(ident[1:]) - 1
         except ValueError:
+            state["pending"] = None
             _hide()
             return
         if idx < 0 or idx >= len(cols_all):
+            state["pending"] = None
             _hide()
             return
         cid = cols_all[idx]
         if cid != col:
+            state["pending"] = None
             _hide()
             return
-        if state["win"] is not None:
+        # 区域分流: 列头区弹解释, 数据行弹全名/单元格释义, 别的一概不弹。
+        region = tree.identify_region(event.x, event.y)
+        body, box = None, None
+        if region == "heading":
+            body = text
+        elif region == "cell" and cell_of is not None:
+            iid = tree.identify_row(event.y)
+            if iid:
+                try:
+                    vals = tree.item(iid, "values")
+                except Exception:
+                    vals = None
+                if vals:
+                    body = cell_of(vals)
+                    box = tree.bbox(iid, ident)
+        if not body:
+            state["pending"] = None
+            _hide()
             return
+        # 已经在弹同一行的同一个提示就不重来(每秒重画会把 after 冲掉)
+        if state["win"] is not None and state["pending"] == body:
+            return
+        if state["after"] is not None and state["pending"] == body:
+            return
+        state["pending"] = body
+        state["box"] = box
         if state["after"] is not None:
-            return
+            try:
+                tree.after_cancel(state["after"])
+            except Exception:
+                pass
         state["after"] = tree.after(_TIP_DELAY_MS, _show)
 
     cols_all = tuple(tree.cget("columns"))
@@ -1246,6 +1315,8 @@ def _bind_tree_tip(tree, col, text):
     tree.bind("<Leave>", _hide, add=True)
     state["hide"] = _hide
     return state
+
+
 def _rebuild_fonts():
     """按机器上真装了的字体挑 UI 字族(没有 Tk 解释器时保持首选值)。
 
@@ -2501,6 +2572,25 @@ class TrayApp:
                  f"({self.config_path})")
             tip.config(text="加入永不迁移名单失败: config.json 写不进")
 
+    def _excluded_name(self, vals):
+        u"""行 values -> 该写进 exclude_processes 的进程名(全名)。
+
+        §192 之后单元格第 0 列存的是裁过的**显示名**("chrome.exe…"),
+        直接写进名单就是一条永远匹配不上的假名字: 监控侧拿它和真
+        进程名做 x.lower() 精确匹配, 省略号不在真名里, 下一轮照样把
+        该进程判成候选; 用户在设置窗里也只会看到一条从没见过的名字。
+
+        所以按 pid 从 _full_names(渲染时留下的原文)取; 取不到才退回
+        单元格文本 —— 退回值是"至少能写点什么", 但宁可写原文。
+
+        返回 None 表示这行不是进程(占位行/没有 pid), 调用方不许写名单。
+        """
+        pid = _row_pid(vals)
+        if pid is None:
+            return None
+        full = getattr(self, "_full_names", {}).get(str(pid))
+        return full or vals[0]
+
     @staticmethod
     def _pick_row(tree, event_y):
         """右键定位并选中光标所在行, 返回 item; 空白/空行返回 None。
@@ -2709,7 +2799,27 @@ class TrayApp:
                 tree.column(cid, width=widths.get(cid, defaults[cid]),
                             anchor="w" if cid == "name" else "center",
                             stretch=False)
-                _bind_tree_tip(tree, cid, _HDR_TIPS.get(cid, ""))
+                if cid == "name":
+                    # 名字列的数据格悬停给**全名**: 单元格里是裁过的
+                    # 短名(§192), 而用户悬停恰恰是为了看被裁掉的那截。
+                    # 全名按 pid 从 _full_names 取, 取不到就不弹。
+                    _bind_tree_tip(
+                        tree, cid, _HDR_TIPS.get(cid, ""),
+                        cell_of=lambda vals: _full_name_of(vals))
+                else:
+                    _bind_tree_tip(tree, cid, _HDR_TIPS.get(cid, ""))
+            def _full_name_of(vals):
+                """行 values -> 该进程的**原始**名字(裁切前)。
+
+                单元格第 0 列是裁过的短名, 拿它当全名就等于把省略号
+                写进名单; 第 1 列是 pid, 用它去 _full_names 查原文。
+                查不到(占位行/刚被筛掉)返回空串, 调用方据此不弹。
+                """
+                pid = _row_pid(vals)
+                if pid is None:
+                    return ""
+                return getattr(self, "_full_names", {}).get(str(pid), "")
+
             for cls, color in _HEAT_COLOR.items():
                 if cls:
                     tree.tag_configure(cls, foreground=color)
@@ -2823,10 +2933,12 @@ class TrayApp:
                 if not sel:
                     return
                 vals = tree.item(sel[0], "values")
-                if _row_pid(vals) is None:
-                    # 占位行不是进程, 不能往排除名单里写东西
+                # 名字解析在 _excluded_name 里: 见它文档, 这里只用
+                # 结果 —— None 就是占位行, 不写名单(也不弹"已加入")。
+                pname = self._excluded_name(vals)
+                if pname is None:
                     return
-                self._never_migrate(vals[0], tip)
+                self._never_migrate(pname, tip)
 
             menu.add_command(label="永不迁移此程序", command=_never_add)
             tree.bind("<Button-3>", _never)
@@ -2986,13 +3098,31 @@ class TrayApp:
             _fit_name_column(tree, cols, widths.get("name"))
             # 窗口尺寸变了要重算 name 列(§191): stretch=False 之后列宽
             # 是定死的, 不重算的话用户把窗口拖窄, 七列会被推出视口。
+            # 上次的 name 列宽。**必须记住**: <Configure> 在拖动过程中
+            # 会连发几十次, 每次都在整表上逐行重写 values 是白烧主线程;
+            # 也更不能每来一次就清渲染闸 —— 那等于把 §181 的闸整个废掉,
+            # 面板在拖动时每秒整树重画一次。
+            _last_name_w = [None]
+
             def _on_tree_resize(_event=None):
                 _fit_name_column(tree, cols, widths.get("name"))
-                # 列宽变了, 行里那个名字也得按新宽度重裁(§192):
-                # 名字是按**插入那一刻**的列宽裁的, 窗口拖窄之后它
-                # 就装不下了 —— Treeview 不做省略, 装不下的尾巴直接
-                # 画到隔壁列里去, 于是进程名和 PID / GPU% 叠在一起。
+                # 列宽变了, 行里的名字也得按新宽度重裁(§192): 名字是
+                # 按**插入那一刻**的列宽裁的, 窗口拖窄之后它就长了,
+                # Treeview 会在列界内再硬切一刀 —— 省略号没了, 又退回
+                # "看不出被截过"的老样子(它不会画到隔壁列里, 实测)。
+                try:
+                    cur_w = int(tree.column("name", "width"))
+                except Exception:
+                    return
+                if cur_w == _last_name_w[0]:
+                    return
+                _last_name_w[0] = cur_w
                 _reclip_tree_names(tree, getattr(self, "_full_names", {}))
+                # 重裁只改了名字列, 其余列的数字/热度还是上一帧的。让
+                # 下一轮周期刷新跑一次完整 _refresh_tree, 把痕迹抹平:
+                # 清掉闸的签名即可, 不必在这里直接重画(这回调可能在
+                # 布局中间被调用, 当场 delete/insert 会抖动)。
+                self._last_render_sig = None
             tree.bind("<Configure>", _on_tree_resize, add=True)
             # 循环到量稳(最多三遍): Treeview 的行高与折行要等
             # update_idletasks 之后才算得准。

@@ -12733,19 +12733,30 @@ class TrayPanelStatusFloor(unittest.TestCase):
             self.assertIn("padx=_TIP_PAD_X, pady=_TIP_PAD_Y", body,
                           "%s 的弹泡又是裸数字, 或者又和另一处不是"
                           "同一套" % name)
-            self.assertEqual(
-                body.count("_TIP_EDGE_GAP"), 2,
-                "%s 里 _TIP_EDGE_GAP 出现 %d 次: 右缘收敛是判断一次"
-                "加回填一次, 少一次说明有一半退回裸数字了"
-                % (name, body.count("_TIP_EDGE_GAP")))
+            # 右缘收敛必须是"判断一次 + 回填一次", 而不是裸数字 8。
+            # 早先这里数 _TIP_EDGE_GAP 的出现次数(=2), 但 _bind_tree_tip
+            # 后来又加了屏幕**下缘**收敛(数据格的弹泡贴着行, 靠底边时
+            # 会掉到屏幕外), 次数变成 4 就误报了 —— 数次数是在数写法,
+            # 不是在数行为。改成钉具体的那两个表达式。
+            self.assertIn("x + w + _TIP_EDGE_GAP > sw", body,
+                          "%s 的右缘判断是裸数字(或根本没判断)" % name)
+            self.assertIn("sw - w - _TIP_EDGE_GAP", body,
+                          "%s 的右缘回填是裸数字(或根本没回填)" % name)
         btip = inspect.getsource(gt._bind_tip)
         self.assertIn("+ _TIP_GAP_Y", btip,
                       "弹泡与汇总卡的纵向间隙又是裸数字")
-        # 列头 tooltip 的 y 贴表格顶边, 它悬在表头正上方, 加了间隙
-        # 就会掉到第一行数据上去 —— 这个差异是设计, 不许被"统一"掉。
-        self.assertNotIn("_TIP_GAP_Y", inspect.getsource(gt._bind_tree_tip),
-                        "列头 tooltip 不该有纵向间隙: 它的 y 贴表格顶边,"
-                        "加了间隙弹泡会掉到第一行数据上")
+        # 列头 tooltip 的 y 贴表格顶边(它悬在表头正上方, 加了间隙会
+        # 掉到第一行数据上); 数据格才需要往下的间隙(§192 给数据行加
+        # 全名提示之后才有的分支)。两者的分界必须留着, 不许被"统一"。
+        btip_t = inspect.getsource(gt._bind_tree_tip)
+        self.assertIn("y = tree.winfo_rooty()", btip_t,
+                      "列头的 y 不再贴表格顶边了")
+        self.assertIn("box[3] + _TIP_GAP_Y", btip_t,
+                      "数据格提示没留纵向间隙(会盖住自己那一行)")
+        # 贴顶边的那条分支里不许出现间隙。
+        head_branch = btip_t.split("box[3] + _TIP_GAP_Y")[-1]
+        self.assertIn("y = tree.winfo_rooty()", head_branch,
+                      "贴顶边的分支被删了, 列头提示会掉到数据行上")
         # 真渲染: 同一个文本/字体/折行宽度下, 有内边距的 Label 比
         # padx=0,pady=0 的宽 2*_TIP_PAD_X、高 2*_TIP_PAD_Y。短/中/长
         # 三档都量: 长文本下会折行, 只量短文本的话折行路径没人管。
@@ -13944,11 +13955,12 @@ class ProcessNamesGetAnEllipsisInsteadOfBeingCut(unittest.TestCase):
     u"""长进程名要被裁成省略号, 而不是硬切(§192)。
 
     §189 把列宽按内容量重排、§191 让列宽跟着窗口重算, 解决的都是
-    "**列**在不在视口里"。剩下的是**文字**: Treeview 不做省略, 装不下的
-    尾巴直接画到单元格外面 —— 要么被下一列的数字盖住, 要么干脆不见。
-    实测长进程名 232px, 在 1040/900/722/650 四档窗宽下全部被裁。
+    "**列**在不在视口里"。剩下的是**文字**: 实测长进程名 232px, 在
+    1040/900/722/650 四档窗宽下全部被裁。
 
-    用户看到的进程名是半个, 却查不出是哪半个。
+    裁的方式是**硬切**(按正确顺序建面板后抓屏量墨迹: 超宽文字被
+    Treeview 自己裁在列界内, 不会画到隔壁列里去), 用户看到的进程名
+    是半个, 却查不出是哪半个, 也看不出它被截过。
     """
 
     def test_a_name_that_fits_is_left_alone(self):
@@ -13960,7 +13972,7 @@ class ProcessNamesGetAnEllipsisInsteadOfBeingCut(unittest.TestCase):
         u"""装不下的名字必须以省略号收尾。"""
         import gpu_tray as gt
         out = gt._clip_to_px("a" * 200, 100)
-        self.assertTrue(out.endswith("..."),
+        self.assertTrue(out.endswith(u"…"),
                         u"长名字没有被省略号收尾: %r" % out)
         self.assertLess(len(out), 200)
 
@@ -13980,7 +13992,7 @@ class ProcessNamesGetAnEllipsisInsteadOfBeingCut(unittest.TestCase):
         text = u"混" * 40
         out = gt._clip_to_px(text, 120)
         self.assertLessEqual(gt._text_px(out), 120)
-        self.assertTrue(out.endswith("..."))
+        self.assertTrue(out.endswith(u"…"))
 
     def test_a_zero_budget_yields_nothing(self):
         u"""预算为 0 时不画字(而不是把整列清空成半个词)。"""
@@ -13988,15 +14000,101 @@ class ProcessNamesGetAnEllipsisInsteadOfBeingCut(unittest.TestCase):
         self.assertEqual(gt._clip_to_px("chrome.exe", 0), "")
 
     def test_the_column_budget_leaves_room_for_the_cell_padding(self):
-        u"""文字可用宽 = 列宽 - 单元格内边距, 别把字推进隔壁列。"""
+        u"""文字可用宽 = 列宽 - 左内边距 - 右安全余量。
+
+        两侧不对称: 左内边距是实测的 10.7px, 右边 Treeview 自己会裁,
+        只留 2px。按对称算会白扔 10px 的名字(实测墨迹能画到列右界前
+        1px), 所以右余量**必须**比左留白小 —— 这条断言就是在钉这个
+        不对称, 把它改成 0 或改成和左边一样大都得打红。
+        """
         import gpu_tray as gt
 
         class _Tree:
             def column(self, col, what=None):
                 return 100
 
-        self.assertEqual(gt._tree_col_px(_Tree(), "name"),
-                         100 - gt._TREE_CELL_PAD_X)
+        self.assertEqual(
+            gt._tree_col_px(_Tree(), "name"),
+            100 - gt._TREE_CELL_PAD_X - gt._TREE_CELL_PAD_RIGHT)
+        self.assertGreater(gt._TREE_CELL_PAD_X, gt._TREE_CELL_PAD_RIGHT,
+                           u"左留白必须大于右余量: 右边是 Treeview 自己"
+                           u"在裁, 按对称留白会白扔一截名字")
+        self.assertLessEqual(gt._TREE_CELL_PAD_RIGHT, 3,
+                             u"右余量留太多, 名字尾巴会提前收省略号")
+        self.assertEqual(gt._TREE_CELL_PAD_RIGHT, 2,
+                         u"右余量被改过了: 实测 Treeview 会自己裁在列界内,"
+                         u" 右边只该留 2px 防贴边切半笔")
+        self.assertGreaterEqual(gt._TREE_CELL_PAD_X, 10,
+                                u"左留白少于实测 10.7px, 第一个字会贴边")
+        self.assertEqual(gt._TREE_CELL_PAD_X, 12,
+                         u"左留白被改过了: 实测 10.7px, 取 12 留一点富余")
+
+    def test_a_real_cell_draws_the_clipped_name_inside_the_column(self):
+        u"""真建一次: 裁过的名字画出来不越过列右界, 也不浪费半列。"""
+        import json as _json
+        import tkinter as _tk
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p192pad_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "config.json")
+        with io.open(cfg, "w", encoding="utf-8") as fh:
+            _json.dump({"threshold_percent": 40}, fh)
+        long_name = "VeryLongProcessNameForTesting-" * 4
+        root = _tk.Tk()
+        root.withdraw()
+        saved = (gt._FONT_UI, gt._UI_FILE, gt.pid_to_name)
+        try:
+            gt._rebuild_fonts()
+            gt._apply_fluent_theme()
+            gt.pid_to_name = lambda p: (long_name, "C:/dir/%s" % long_name)
+            snap = {"ts": 0, "pid_names": {123456: long_name},
+                    "util_by_pid": {123456: 5.0},
+                    "gpu_all_by_pid": {123456: 20.0},
+                    "dgpu_util_by_pid": {123456: 20.0},
+                    "shared_by_pid": {123456: 8 * 1048576},
+                    "dedicated_by_pid": {123456: 64 * 1048576},
+                    "summary": {}, "totals": {}, "conn": {}, "policy": {},
+                    "disk": {}, "gpuinfo": {}, "session": {}, "history": []}
+            app = object.__new__(gt.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app.panel_open = False
+            app.lock = threading.Lock()
+            app._last_render_sig = None
+            app.config_path = cfg
+            app.sort_state = {"col": "auto", "desc": True}
+            app.snapshot = snap
+            app.filter_text = ""
+            app._name_cache = {}
+            app._name_ts = 0.0
+            app._pref_cache = {}
+            app._pref_ts = 0.0
+            gt._UI_FILE = os.path.join(tmp, "panel_ui.json")
+            app._panel_build()
+            win = [w for w in root.winfo_children()
+                   if isinstance(w, _tk.Toplevel)][-1]
+            win.geometry("650x%d" % gt._PANEL_MIN_H)
+            for _ in range(10):
+                root.update_idletasks()
+                root.update()
+            tree = next(c for c in win.pack_slaves()
+                        if c.winfo_class() == "Treeview")
+            iid = tree.get_children()[0]
+            shown = tree.item(iid, "values")[0]
+            col_w = int(tree.column("name", "width"))
+            budget = gt._tree_col_px(tree, "name")
+            used = gt._text_px(shown)
+            self.assertLessEqual(used, budget,
+                                 u"裁完 %dpx 超过可用宽 %d" % (used, budget))
+            # 不能被裁得太狠: 至少用掉可用宽的一半, 否则等于白扔列宽。
+            self.assertGreater(used, budget * 0.5,
+                               u"只用了可用宽的 %d/%d, 省略号收得太早"
+                               % (used, budget))
+            self.assertLessEqual(used, col_w,
+                                 u"文字比整列还宽")
+        finally:
+            gt._FONT_UI, gt._UI_FILE, gt.pid_to_name = saved
+            root.destroy()
 
     def test_an_unknown_column_is_not_guessed(self):
         u"""问不到列宽就返回 0, 调用方据此"不裁"。"""
@@ -14063,7 +14161,7 @@ class ProcessNamesGetAnEllipsisInsteadOfBeingCut(unittest.TestCase):
             self.assertTrue(kids, u"表格没刷出行")
             shown = tree.item(kids[0], "values")[0]
             self.assertTrue(
-                shown.endswith("..."),
+                shown.endswith(u"…"),
                 u"窄窗口下长进程名没有被裁成省略号: %r" % shown)
             # 裁完必须真的比原名短, 且还在 name 列的宽度里。
             self.assertLess(len(shown), len(long_name))
@@ -14193,7 +14291,7 @@ class ProcessNamesFollowTheColumnWhenTheWindowShrinks(unittest.TestCase):
             self.assertLess(
                 len(narrow), len(wide),
                 u"拖窄之后名字还是老长度: %r -> %r" % (wide, narrow))
-            self.assertTrue(narrow.endswith("..."),
+            self.assertTrue(narrow.endswith(u"…"),
                             u"拖窄之后名字没收成省略号: %r" % narrow)
             avail = gt._tree_col_px(tree, "name")
             self.assertLessEqual(
@@ -14202,6 +14300,203 @@ class ProcessNamesFollowTheColumnWhenTheWindowShrinks(unittest.TestCase):
                 % (gt._text_px(narrow), avail))
         finally:
             root.destroy()
+
+
+class ExcludingAProcessWritesItsRealName(unittest.TestCase):
+    u""""永不迁移"写进名单的必须是**真名**, 不是单元格里那个裁过的短名(§192)。
+
+    §192 之后单元格第 0 列存的是 "VeryLongProcessName…" 这种带省略号的
+    显示文本。若右键菜单还拿它去调 _never_migrate, config.json 的
+    exclude_processes 里就会出现一条永远匹配不上的假名字:
+
+      - 监控侧比对是 x.lower() 精确匹配(gpu_monitor.py), 省略号不在
+        真进程名里, 于是下一轮照样把该进程判成候选;
+      - 用户在设置窗里看到一条从没见过的进程名, 也删不干净。
+
+    所以名单必须按 pid 从 _full_names 取原文。
+    """
+
+    def _app(self, tmp):
+        import gpu_tray as gt
+        app = object.__new__(gt.TrayApp)
+        app.config_path = os.path.join(tmp, "config.json")
+        with io.open(app.config_path, "w", encoding="utf-8") as fh:
+            fh.write(u'{"threshold_percent": 40}')
+        app._full_names = {"4242": "VeryLongProcessNameForTesting.exe"}
+        return app
+
+    def _run_never_add(self, app, values):
+        u"""走产品代码: _excluded_name 解析 -> _never_migrate 落盘。
+
+        不在这里重抄一遍"取全名"的逻辑 —— 抄出来的替身会和产品一起
+        改对, 守卫就永远打不红(§192 的变异验证抓到过)。
+        """
+        class _Tip:
+            def __init__(self):
+                self.text = None
+
+            def config(self, text=None):
+                self.text = text
+
+        tip = _Tip()
+        pname = app._excluded_name(values)
+        if pname is not None:
+            app._never_migrate(pname, tip)
+        return tip
+
+    def test_the_exclude_list_gets_the_untruncated_name(self):
+        import json as _json
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p192x_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        app = self._app(tmp)
+        short = u"VeryLongProcessName…"
+        tip = self._run_never_add(app, (short, "4242", "1.0%", "0.0%",
+                                        "0.0%", "1", "1", ""))
+        with io.open(app.config_path, encoding="utf-8") as fh:
+            saved = _json.load(fh)
+        names = [str(x) for x in saved.get("exclude_processes") or []]
+        self.assertIn("VeryLongProcessNameForTesting.exe", names,
+                      u"名单里没有真名: %r" % (names,))
+        self.assertNotIn(short, names,
+                         u"名单里写进了带省略号的显示名: %r" % (names,))
+        self.assertIn("VeryLongProcessNameForTesting.exe", tip.text or u"",
+                      u"提示里没写被加入的真名: %r" % (tip.text,))
+        self.assertNotIn(u"…", tip.text or u"",
+                         u"提示文案里带了省略号, 说明写进名单的是短名: %r"
+                         % (tip.text,))
+
+    def test_a_row_without_a_pid_is_never_added(self):
+        u"""占位行(没有 pid)不许往名单里写东西。"""
+        tmp = tempfile.mkdtemp(prefix="gpumig_p192y_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        app = self._app(tmp)
+        self.assertIsNone(
+            app._excluded_name((u"没有进程在占 GPU", "-", "-", "-",
+                                "-", "-", "-", "-")),
+            u"占位行被当成进程解析出了名字")
+
+    def test_an_unknown_pid_falls_back_to_the_cell_text(self):
+        u"""pid 查不到原文(缓存还没填)时, 退回单元格文本而不是空。"""
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p192z_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        app = self._app(tmp)
+        app._full_names = {}
+        self.assertEqual(
+            app._excluded_name(("fallback.exe", "9999", "-", "-",
+                                "-", "-", "-", "-")),
+            "fallback.exe")
+        _ = gt
+
+
+class HeaderTipsDoNotHijackDataRows(unittest.TestCase):
+    u"""列头解释只该在**表头**弹, 数据行悬停要留给全名(§192)。
+
+    Treeview 的列头没有独立控件, 只能在一个 <Motion> 里按坐标分发。
+    上一版只查 identify_column, 于是鼠标停在数据格上也会弹列头那句
+    "进程名"的解释 —— 用户想看被省略号截掉的全名, 得到的却是列释义。
+    """
+
+    def test_the_motion_handler_checks_the_region(self):
+        import gpu_tray as gt
+        body = inspect.getsource(gt._bind_tree_tip)
+        self.assertIn("identify_region", body,
+                      u"列头提示没按区域过滤: 数据行也会弹列头解释")
+        self.assertIn('"heading"', body,
+                      u"没有区分表头区")
+        self.assertIn('"cell"', body,
+                      u"数据格没有单独的处理分支")
+
+    def test_a_motion_on_a_data_cell_does_not_show_the_header_text(self):
+        u"""行为测试: 同一列, 表头弹解释, 数据格不弹解释(弹全名)。"""
+        import tkinter as _tk
+        import gpu_tray as gt
+
+        root = _tk.Tk()
+        root.withdraw()
+        saved = gt._FONT_UI
+        try:
+            gt._apply_fluent_theme()
+            tree = _tk.ttk.Treeview(root, columns=("name", "pid"),
+                                    show="headings", height=4)
+            tree.heading("name", text=u"进程")
+            tree.column("name", width=200)
+            tree.column("pid", width=60)
+            tree.insert("", "end", iid="r0", values=(u"chrome.exe", "1234"))
+            tree.pack()
+            root.deiconify()
+            for _ in range(8):
+                root.update_idletasks()
+                root.update()
+            seen = []
+            cell = gt._bind_tree_tip(
+                tree, "name", u"进程名解释",
+                cell_of=lambda vals: u"完整名字:" + vals[0])
+
+            def _pump():
+                for _ in range(6):
+                    root.update_idletasks()
+                    root.update()
+
+            hx = tree.bbox("r0", "name")
+            self.assertIsNotNone(hx, u"拿不到单元格 bbox")
+            heading_y = 8
+            tree.event_generate("<Motion>", x=hx[0] + 10, y=heading_y)
+            _pump()
+            seen.append(("heading", cell.get("pending")))
+            cell["hide"]()
+            # 数据行: y 落在第一行的 bbox 中间
+            tree.event_generate("<Motion>", x=hx[0] + 10,
+                                y=hx[1] + hx[3] // 2)
+            _pump()
+            seen.append(("cell", cell.get("pending")))
+            self.assertEqual(seen[0][1], u"进程名解释",
+                             u"表头上没弹列头解释: %r" % (seen[0][1],))
+            self.assertEqual(seen[1][1], u"完整名字:chrome.exe",
+                             u"数据格弹的还是列头解释/什么都没弹: %r"
+                             % (seen[1][1],))
+            self.assertNotEqual(seen[0][1], seen[1][1],
+                                u"表头与数据格弹了同一句话, 区域没分流")
+            cell["hide"]()
+        finally:
+            gt._FONT_UI = saved
+            root.destroy()
+
+    def test_the_name_column_is_given_a_cell_lookup(self):
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        self.assertIn("cell_of", body,
+                      u"名字列没挂全名查找: 悬停看不到被裁掉的那截")
+
+    def test_the_cell_lookup_returns_the_full_name_not_the_cell_text(self):
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        self.assertIn("_full_names", body,
+                      u"全名查找没走 _full_names, 会把省略号当全名返回")
+
+
+class ResizingDoesNotReclipOnEveryConfigure(unittest.TestCase):
+    u"""拖动窗口会连发几十次 <Configure>: 不许每次都整表重写(§192/§181)。
+
+    重裁本身必须发生(列宽变了, 名字要跟着变), 但只能在**宽度真的变了**
+    时发生一次; 每来一次就清渲染闸, 等于把 §181 的"值没变就不重绘"
+    整个废掉 —— 拖动时面板每秒整树重画。
+    """
+
+    def test_the_resize_hook_remembers_the_last_width(self):
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        self.assertIn("_last_name_w", body,
+                      u"resize 没记住上次列宽, 每次 Configure 都会重裁")
+        self.assertIn("if cur_w == _last_name_w[0]", body,
+                      u"没有「宽度没变就返回」的短路")
+
+    def test_the_resize_hook_releases_the_render_gate(self):
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        self.assertIn("_last_render_sig = None", body,
+                      u"重裁后没放行下一轮整树重画, 其余列会停在旧帧")
 
 
 class ArchivedColumnWidthsStayOnScreen(unittest.TestCase):
