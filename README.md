@@ -555,6 +555,22 @@ python gpu_monitor.py --unset-all
   真机(1920×1080、任务栏 60px): 上限 1000 → **1020**, 面板底 767 < 1020。新类
   `PanelStopsAtTheRealWorkArea` 10 条; 变异验证 6 条全红; 老的 `TrayPanelHeightCeiling`
   全套改成显式替身工作区(不再跟着跑测试的机器变)。
+- **窗口拖出屏幕后, 存盘存的是脏坐标; 而「露一点」和「抓得到」被当成一回事(§194)**: 两个毛病。
+  ① `on_close` 把 `root.geometry()` **原样**写进 `panel_ui.json`, 筛子只在读档那一侧 —— 用户把
+  窗口拖出屏幕(或拖到已拔掉的副屏)再关窗, 文件里就落下 `1040x680+2500+300` 这种开不出来的值;
+  人手去看这个文件读到的是错的, 而且读档筛子成了唯一防线, 它一旦被绕过脏值就直接生效。现在写
+  之前过**同一道** `_onscreen_geometry`。
+  ② 可见性判据原来是「标题栏至少留 120×30 在屏内」。实测 `1020x360+1200+40` 在 1280 宽的屏上
+  露出 **80px** —— 足够点到边框拖回来, 却被判成越界、位置整个丢弃回屏幕中央。现在改成按
+  「屏幕上还留不留得下一个能下手的条带」判(`_MIN_GRAB_PX = 48`, 取 Windows 标题栏按钮
+  最小 32px 再留余量): 低于它才丢弃。
+  连带修一处自相矛盾: 默认几何原来写 `1040x680`(不带坐标), 再筛一次会变成 `1040x680+0+0` ——
+  同一个函数对同一个窗口给出两种写法, 存盘与读档永远对不上。现在默认值带 `+0+0`
+  (`_DEFAULT_GEOMETRY`), 筛子因此幂等。
+  **明确不动的一条**: 往左探出半截(`x=-50`)是用户自己摆的(一边靠墙), 硬拉回 0 等于改他的
+  布局 —— 老用例 `test_a_partially_offscreen_window_is_kept` 一直钉着这个, 保留。新类
+  `SavedGeometryIsAlreadyLegal` 2 条; `TrayPanelGeometryGuard` 补 2 条(够抓的保留 / 阈值钉死)。
+  变异验证 5 条全红。
 - **监控循环单轮异常不再杀死整个程序**: 采样循环 `cmd_monitor` 以前只在 `collect_gpu_sample` 外面接了 `OSError`＋聚合 / 进程名 / 注册表回读 / NVML 温度 / 迁移 / 面板回调任意一步抛个非 `OSError`（ctypes `ArgumentError`、解码错、回调里的 bug……），就会一路冒到托盘的 `_monitor_thread`，进而 `self.stop=True` 把**整个托盘退掉** —— `--noconsole` 下用户只看到“程序一直崩溃 / 图标没了”，而日志里连一行原因都没有（托盘那条路径以前只在异常时才写 `tray_error.log`，而进程若被 C 级段错故障拷死连这个文件都不会有）。现在整段循环兜底：一轮里任何 `Exception` 都把 traceback 同时写进 `gpu_monitor.log` 和永远落盘的 `gpu_monitor_error.log`，睡够一个周期再接着跑，宁可少采一帧也不让监控停摆（`KeyboardInterrupt` / `SystemExit` 仍照常退出，不误吞）。真正的 C 级访问冲突（`0xc0000005`）能不能被 Python 接住，取决于**被调方**内部有没有 SEH，不取决于 Python：`install_fault_dump()` 装的 faulthandler 挂的是**向量化**异常处理器，它在被调方自己的 SEH 之前先跑，所以哪怕冲突被 `nvml` / `kernel32` 内部接住、ctypes 照常返回、Python 一个异常都收不到，`gpu_monitor_crash.log` 里也照样落一条 `Windows fatal exception`。本机实测一个实例连跑 17.5 小时写了 165 条这种转储，五条线程 ID 全程一致、期间没有一次重启 —— **这份文件是原生故障现场记录，不是死亡证明**，判死活要拿它去对 `gpu_monitor.log` 里的“启动监控”行有没有重启（真被内核干掉的进程反而一条都写不出来，那一路才由 2 分钟一次的看门狗兜底）。现在这个文件**新建**时（首次运行或刚滚走）开头会写一行说明，旧文件超过 1MB 先滚成 `gpu_monitor_crash.log.1`，`gpu_monitor_crash.log` / `gpu_monitor_error.log` 也都登记进了 `.gitignore`（有测试从源码扫 `os.path.join(_DIR, "*.log")` 来守这张表，新加日志忘了登记会当场红）。说明只在文件是新建的时候写、绝不往已存在的文件里追加，是因为上一版每实例追加一行会被拿 `subprocess` 真跑脚本的用例打穿——一轮测试就往线上文件插了 3 行；现在有专门一条用例钉住“已存在的 crash log 一个字节都不许多写”。
 - **NVML 抖一下不再把温度读数冲掉, 也不再静默**: 温度块原来是无条件
   `dgpu_temp = t` —— `nvml_gpu_temp()` 失败返回 `None` 时，连上一好读数一起

@@ -5,9 +5,9 @@
 ## 0. 现状快照（2026-10-03 第三轮重写；下面 §1–§7 是**第一轮**的原样记录，只作历史）
 
 - 分支 `main`。**已 push**：§166 轮推 54 条（连同其 docs 提交 `66f04b1` 共 55 条）、§167 轮（第二写者）推 2 条，`3bf1c4a..02caf12` 共 57 条在 `origin/main`；§168 轮（第二写者）又推 1 条（`2d51419`）；§169 轮落 1 条 fix（`90e5084`）尚未 push，现共 59 条（`3bf1c4a..90e5084`）、未 push 1（本轮 docs 落地后为 2，push 后 `origin/main` 60 条、0 未 push）；release `v1.0.0` 已建，tag 仍指向 `fdea9ae`；release `v1.0.1` 已建（11-09，tag 指 `d097bf6`，即 §169 现网构建对应的源码树，<https://github.com/cpufreestyle/gpu-migrate/releases/tag/v1.0.1>）；§168 已把现网 exe 换成含 §155-§167 全部间距修复的新构建（活页阈值线实测 `<line class=thr x1=0 y1=10.7 x2=300 y2=10.7 />`）。§87 那段历史（工作树里的东西连同本轮改动一起提交、`config.json` 摘跟踪并按 §76 进 `.gitignore`）仍有效；"工作树只有 HANDOFF.md 未跟踪"这类状态句只对落笔当时有效，以 `git status` 实况为准；§170 – §174 五轮的 fix + docs 已提交（fix `4e6425f`、docs `0cf2027`）并 push，现共 65 条（`3bf1c4a..d87dcca`）、0 未 push（§0a 以后各节里 60 条那类旧计数以本节与 `git rev-list --count` 实况为准)。§175 轮(设置窗两个名单段 6px + 折行守卫 6px 补账 + 5 条守卫)的 fix `ed51b49` + docs `d87dcca` 已提交并 push(用户 11-09 放行), 现网 exe 也已同步(见下文现网状态)。§176-§181 六轮**已 commit 并已 push**(fix `7a72eec` 连同 §176-§180 代码一并落地、docs `d969912`), `origin/main` 与 HEAD 齐平。**§191 轮实况**: `git rev-list --count HEAD` = 116、未 push 2; §182-§191 十节**已 commit**(`64bbcb7` 代码 / `77716c9` 文档), 尚未 push; 工作树干净。这十节分别是: §182(面板窗高上限 `_PANEL_TASKBAR_RESERVE`, 7 条测试)、§183(托盘采样率菜单 `_POLL_RATES`, 9 条测试)、§184(两个对话框上下留白对称, 5 条测试)、§185(Web 筛选框->表格区块间隙 0 -> 16, 5 条测试)、§186(Web 趋势图空态占位, 消除 30px 布局跳动, 3 条测试)、§187(回退字族下现算补齐"收"那一半, 2 条测试)、§188(高 DPI 下面板保底与状态区框高现算, 6 条测试)、§189(表格列宽按内容量重排, 余量只给进程名, 8 条测试)、§190(存档列宽夹区间 + 用户拖的 name 宽度真的生效, 7 条测试)、§191(面板拖窄后七列实时重排, 5 条测试)。§182-§191 十节节文全部已写。
-- 体量（§193 轮，python 数行）：`gpu_monitor.py` 3491 行、`gpu_tray.py` 3876 行、`tests/test_gpu_monitor.py` 17299 行、README 712 行、HANDOFF 10849 行（含 §193；§182-§193 十二节节文与代码、测试都在内）。（§181 轮那行记的是 3473/3023/14862/594/9409。）（§177 那节 HANDOFF 当时漏写，§178 轮按 README/git/源码补了一节，开头已注明是补记。）（§175 那行记的 3393/2916/13873/496/8845 与这里的差是数法不同：那边按 `git ls-files | wc -l` 量，这边按 `io.open().read().count(chr(10))` 量，两个数都自洽，别混着比。）
-- 测试：**817 条**（§193 轮实况：807 基线，本轮 +10）。§192 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 807 tests ... OK`（248.1s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 807 tests ... OK`（264.3s）；新类 `ProcessNamesGetAnEllipsisInsteadOfBeingCut` 11 条 + `ProcessNamesFollowTheColumnWhenTheWindowShrinks` 2 条 + `ExcludingAProcessWritesItsRealName` 3 条 + `HeaderTipsDoNotHijackDataRows` 4 条 + `ResizingDoesNotReclipOnEveryConfigure` 2 条，隔离单跑 21 条全绿；变异验证 9 条全红。§191 轮实况：781 基线含在飞的 §182-§190，本轮 +5。（§191 轮实况：781 基线含在飞的 §182-§190，本轮 +5）。§191 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 786 tests ... OK`（146.3s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 786 tests ... OK`（148.2s，**两种首跑均零漂白**）；新类 `PanelColumnsRefitWhenTheWindowNarrows` 5 条隔离单跑全绿，变异验证 6 条全红（见 §191）；跑完整套后 7 个数据/日志文件逐字节不变（本轮用 Python 只读快照脚本核过，md5 + 长度双比对）。§190 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 781 tests ... OK`（119.4s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 781 tests ... OK`（121.1s）；新类 `ArchivedColumnWidthsStayOnScreen` 7 条隔离单跑全绿，变异验证 7 条全红（见 §190，M6/M7 第一版因守卫只钉半截而假绿，补「上下限来自内容量」后才红）。§189 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 774 tests ... OK`（79.4s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 774 tests ... OK`（104.0s）；新类 `TreeColumnWidthsFitTheirContent` 8 条隔离单跑全绿，变异验证 8 条全红（见 §189，M2 第一版因上界守卫只覆盖 pref 一列而假绿，补推广版才红）。**注意: 本轮起目标已切到「ui 列宽优化」, §182-§188 是上一条线(行距)的收尾。**§188 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 766 tests ... OK`（65.4s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 766 tests ... OK`（64.4s）；新类 `PanelFloorFollowsTheDpiScaling` 6 条隔离单跑全绿，变异验证 5 条全红（见 §188，M4 第一版因守卫只钉半截算式而假绿，补第 5 条后才红）。§187 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 760 tests ... OK`（50.9s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 760 tests ... OK`（49.6s）；`DialogsHaveSymmetricTopAndBottomPad` 7 条隔离单跑全绿，变异验证 5 条全红（见 §187）。**注意 §184 的对称性结论只在默认字体下成立，回退字族那一支到 §187 才修**。§186 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 758 tests ... OK`（41.6s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 758 tests ... OK`（41.0s）；`SparkGeometryConstants` 9 条隔离单跑全绿，变异验证 7 条全红（见 §186，其中 M3 第一版因只改 CSS 未改常量而假绿，已记档）。§185 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 755 tests ... OK`（40.9s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 755 tests ... OK`（43.3s）；新类 `WebPanelFilterToTableGap` 5 条隔离单跑全绿，变异验证 7 条全红（见 §185，其中 M6 第一版因常量名互为子串而假绿，已记档）。§184 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 750 tests ... OK`（47.7s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 750 tests ... OK`（41.9s），**两种首跑均零漂白**；新类 `DialogsHaveSymmetricTopAndBottomPad` 5 条隔离单跑全绿，变异验证 8 条全红（见 §184）。原记录：**721 条**。§178 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 721 tests ... OK`（48.5s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 721 tests ... OK`（45.3s），新类 `SettingsValueColumnHasOneLeftEdge` 3 条会真建设置窗（隔离单跑 3 条全绿，变异验证 3 条见 §178）。§181 轮：`TrayPanelRenderGate` 8 条隔离单跑全绿，全量两种跑法 `Ran 729 tests ... OK`（47.8s / 49.3s）—— 落盘当时曾是 `FAILED (failures=3, errors=2)`，原因与修法见 §181 踩过的坑。原记录：**698 条**。§166 轮四种跑法实测（pytest 正序 `678 collected`，全量挂 2 条已知漂白、单独复跑全过，根因见 §166；`python -X utf8 tests/test_gpu_monitor.py` `Ran 678 tests ... OK`（40.2s）、`python -X utf8 -m unittest discover -s tests` `Ran 678`（45.7s，2 个 error 同为 `RegisterClassEx` 已知漂白）；整套倒序（含守卫自身）随上述各跑覆盖，倒序那条是仓库里的正式用例 `SuiteRunsInReverseOrder`（子进程按类名自排除防套娃），不再靠人记得手工跑）。§169 轮收尾复跑两种：`python -X utf8 tests/test_gpu_monitor.py` `Ran 679 tests ... OK`（30.7s）、`python -X utf8 -m unittest discover -s tests` `Ran 679`（29.4s）；§170 轮收尾复跑两种：`python -X utf8 tests/test_gpu_monitor.py` `Ran 679 tests ... OK`（31.7s）、`python -X utf8 -m unittest discover -s tests` `Ran 679`（30.7s），两种都带 `-B` 跑过一遍确认与 pyc 无关（见 §170 踩过的坑）；§171 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 685 tests ... OK`（30.7s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 685 tests ... OK`（32.5s），首次跑法一撞过一次 `WinError 1410` 已知漂白（Tk 建窗时序，复跑即绿，见 §171 踩过的坑）；§172 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 693 tests ... OK`（72.5s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 693`（72.7s，1 个 `RegisterClassEx` 已知漂白、单跑即过），本轮新增的 `DetailWrapWidth` 会真建一次详情窗（patch `pid_to_name`），两种跑法下都稳。§175 轮收尾复跑两种: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 698 tests ... OK`(48.4s)、`python -X utf8 -B -m unittest discover -s tests` `Ran 698 tests ... OK`(46.9s), 首跑各撞过一次 `WinError 1410` 已知漂白(复跑即绿, 见 §175 踩过的坑), 新类 `SettingsListKeyValueGap` 会真建设置窗、隔离 20 连跑全绿。§177 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 718 tests ... OK`（43.6s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 718 tests ... OK`（46.7s），新类 `PanelBlockGapBeatsTableRowGap` 3 条会真建面板（隔离单跑 3 条全绿，变异验证 4 条见 §177）。**跑完整套后 7 个数据/日志文件逐字节不变**：`config.json` / `panel_ui.json` / `report.csv` / `gpu_monitor.log` / `tray_debug.log` / `gpu_monitor_crash.log` / `gpu_monitor_error.log` —— 这句在 §111 时是假的，`tray_debug.log` 一直在被测试写穿，§113 才修真，§169 轮复跑实测仍旧不变（注意 `history.jsonl` 不在这 7 个里：活实例每 10s 往里追一行，拿它当"没变"的判据永远不成立，README 里那条旧声称只在没有活实例跑着的时候成立）。§179/§180 两轮(补记)收尾复跑三种: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 721 tests ... OK`(51.6s)、`python -X utf8 -B -m unittest discover -s tests` `Ran 721 tests ... OK`(50.8s)、带前后 md5 的快照脚本 `Ran 721 tests ... OK`(51.6s)且 7 个数据/日志文件逐字节不变; 新类 `AiProtectionSeesInterpreterHosts` 13 条 + `TrayIconClassIsReleased` 1 条隔离单跑 `Ran 14 tests ... OK`; **首跑零漂白** —— §171 以来第一轮不需要"复跑即绿"借口的全量(1410 flake 的真因与修法见 §180)。长行基线 §166 轮实测 `gpu_monitor.py 16 / gpu_tray.py 6 / tests 10`，§169 轮复测未变（后两个数比 §165 记录的 5/5 大，增量来自 §166 并入的第二写者内容，见 §166 踩过的坑；约定是别新增）。
-- 本文档 193 节、10849 行，最新节号 §193（§192 节文已按实测结论重写，节号连续，没有从 §191 跳号的问题），且**节号有倒挂**（§108 排在 §105 前面，尾部 §92 在 §87 前面）。查某件事按节号搜（`grep -n "^## 105\."`），别按物理位置读；新轮次请续号并顺手确认没有比它更大的号。§176-§181 六节已 commit + push（`7a72eec` / `d969912`）；**§182-§193 十二节已 commit**(`64bbcb7`/`00c22b4`/`b222ac1` 代码、`a9c0d87`/`cdf52ae` 及本轮 docs 提交)、**尚未 push**，等放行；现网 exe 仍不含 §176-§193，见下文现网状态。
+- 体量（§194 轮，python 数行）：`gpu_monitor.py` 3491 行、`gpu_tray.py` 3910 行、`tests/test_gpu_monitor.py` 17365 行、README 728 行、HANDOFF 10930 行（含 §194；§182-§194 十三节节文与代码、测试都在内）。（§181 轮那行记的是 3473/3023/14862/594/9409。）（§177 那节 HANDOFF 当时漏写，§178 轮按 README/git/源码补了一节，开头已注明是补记。）（§175 那行记的 3393/2916/13873/496/8845 与这里的差是数法不同：那边按 `git ls-files | wc -l` 量，这边按 `io.open().read().count(chr(10))` 量，两个数都自洽，别混着比。）
+- 测试：**821 条**（§194 轮实况：817 基线，本轮 +4）。§192 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 807 tests ... OK`（248.1s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 807 tests ... OK`（264.3s）；新类 `ProcessNamesGetAnEllipsisInsteadOfBeingCut` 11 条 + `ProcessNamesFollowTheColumnWhenTheWindowShrinks` 2 条 + `ExcludingAProcessWritesItsRealName` 3 条 + `HeaderTipsDoNotHijackDataRows` 4 条 + `ResizingDoesNotReclipOnEveryConfigure` 2 条，隔离单跑 21 条全绿；变异验证 9 条全红。§191 轮实况：781 基线含在飞的 §182-§190，本轮 +5。（§191 轮实况：781 基线含在飞的 §182-§190，本轮 +5）。§191 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 786 tests ... OK`（146.3s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 786 tests ... OK`（148.2s，**两种首跑均零漂白**）；新类 `PanelColumnsRefitWhenTheWindowNarrows` 5 条隔离单跑全绿，变异验证 6 条全红（见 §191）；跑完整套后 7 个数据/日志文件逐字节不变（本轮用 Python 只读快照脚本核过，md5 + 长度双比对）。§190 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 781 tests ... OK`（119.4s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 781 tests ... OK`（121.1s）；新类 `ArchivedColumnWidthsStayOnScreen` 7 条隔离单跑全绿，变异验证 7 条全红（见 §190，M6/M7 第一版因守卫只钉半截而假绿，补「上下限来自内容量」后才红）。§189 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 774 tests ... OK`（79.4s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 774 tests ... OK`（104.0s）；新类 `TreeColumnWidthsFitTheirContent` 8 条隔离单跑全绿，变异验证 8 条全红（见 §189，M2 第一版因上界守卫只覆盖 pref 一列而假绿，补推广版才红）。**注意: 本轮起目标已切到「ui 列宽优化」, §182-§188 是上一条线(行距)的收尾。**§188 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 766 tests ... OK`（65.4s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 766 tests ... OK`（64.4s）；新类 `PanelFloorFollowsTheDpiScaling` 6 条隔离单跑全绿，变异验证 5 条全红（见 §188，M4 第一版因守卫只钉半截算式而假绿，补第 5 条后才红）。§187 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 760 tests ... OK`（50.9s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 760 tests ... OK`（49.6s）；`DialogsHaveSymmetricTopAndBottomPad` 7 条隔离单跑全绿，变异验证 5 条全红（见 §187）。**注意 §184 的对称性结论只在默认字体下成立，回退字族那一支到 §187 才修**。§186 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 758 tests ... OK`（41.6s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 758 tests ... OK`（41.0s）；`SparkGeometryConstants` 9 条隔离单跑全绿，变异验证 7 条全红（见 §186，其中 M3 第一版因只改 CSS 未改常量而假绿，已记档）。§185 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 755 tests ... OK`（40.9s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 755 tests ... OK`（43.3s）；新类 `WebPanelFilterToTableGap` 5 条隔离单跑全绿，变异验证 7 条全红（见 §185，其中 M6 第一版因常量名互为子串而假绿，已记档）。§184 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 750 tests ... OK`（47.7s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 750 tests ... OK`（41.9s），**两种首跑均零漂白**；新类 `DialogsHaveSymmetricTopAndBottomPad` 5 条隔离单跑全绿，变异验证 8 条全红（见 §184）。原记录：**721 条**。§178 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 721 tests ... OK`（48.5s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 721 tests ... OK`（45.3s），新类 `SettingsValueColumnHasOneLeftEdge` 3 条会真建设置窗（隔离单跑 3 条全绿，变异验证 3 条见 §178）。§181 轮：`TrayPanelRenderGate` 8 条隔离单跑全绿，全量两种跑法 `Ran 729 tests ... OK`（47.8s / 49.3s）—— 落盘当时曾是 `FAILED (failures=3, errors=2)`，原因与修法见 §181 踩过的坑。原记录：**698 条**。§166 轮四种跑法实测（pytest 正序 `678 collected`，全量挂 2 条已知漂白、单独复跑全过，根因见 §166；`python -X utf8 tests/test_gpu_monitor.py` `Ran 678 tests ... OK`（40.2s）、`python -X utf8 -m unittest discover -s tests` `Ran 678`（45.7s，2 个 error 同为 `RegisterClassEx` 已知漂白）；整套倒序（含守卫自身）随上述各跑覆盖，倒序那条是仓库里的正式用例 `SuiteRunsInReverseOrder`（子进程按类名自排除防套娃），不再靠人记得手工跑）。§169 轮收尾复跑两种：`python -X utf8 tests/test_gpu_monitor.py` `Ran 679 tests ... OK`（30.7s）、`python -X utf8 -m unittest discover -s tests` `Ran 679`（29.4s）；§170 轮收尾复跑两种：`python -X utf8 tests/test_gpu_monitor.py` `Ran 679 tests ... OK`（31.7s）、`python -X utf8 -m unittest discover -s tests` `Ran 679`（30.7s），两种都带 `-B` 跑过一遍确认与 pyc 无关（见 §170 踩过的坑）；§171 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 685 tests ... OK`（30.7s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 685 tests ... OK`（32.5s），首次跑法一撞过一次 `WinError 1410` 已知漂白（Tk 建窗时序，复跑即绿，见 §171 踩过的坑）；§172 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 693 tests ... OK`（72.5s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 693`（72.7s，1 个 `RegisterClassEx` 已知漂白、单跑即过），本轮新增的 `DetailWrapWidth` 会真建一次详情窗（patch `pid_to_name`），两种跑法下都稳。§175 轮收尾复跑两种: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 698 tests ... OK`(48.4s)、`python -X utf8 -B -m unittest discover -s tests` `Ran 698 tests ... OK`(46.9s), 首跑各撞过一次 `WinError 1410` 已知漂白(复跑即绿, 见 §175 踩过的坑), 新类 `SettingsListKeyValueGap` 会真建设置窗、隔离 20 连跑全绿。§177 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 718 tests ... OK`（43.6s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 718 tests ... OK`（46.7s），新类 `PanelBlockGapBeatsTableRowGap` 3 条会真建面板（隔离单跑 3 条全绿，变异验证 4 条见 §177）。**跑完整套后 7 个数据/日志文件逐字节不变**：`config.json` / `panel_ui.json` / `report.csv` / `gpu_monitor.log` / `tray_debug.log` / `gpu_monitor_crash.log` / `gpu_monitor_error.log` —— 这句在 §111 时是假的，`tray_debug.log` 一直在被测试写穿，§113 才修真，§169 轮复跑实测仍旧不变（注意 `history.jsonl` 不在这 7 个里：活实例每 10s 往里追一行，拿它当"没变"的判据永远不成立，README 里那条旧声称只在没有活实例跑着的时候成立）。§179/§180 两轮(补记)收尾复跑三种: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 721 tests ... OK`(51.6s)、`python -X utf8 -B -m unittest discover -s tests` `Ran 721 tests ... OK`(50.8s)、带前后 md5 的快照脚本 `Ran 721 tests ... OK`(51.6s)且 7 个数据/日志文件逐字节不变; 新类 `AiProtectionSeesInterpreterHosts` 13 条 + `TrayIconClassIsReleased` 1 条隔离单跑 `Ran 14 tests ... OK`; **首跑零漂白** —— §171 以来第一轮不需要"复跑即绿"借口的全量(1410 flake 的真因与修法见 §180)。长行基线 §166 轮实测 `gpu_monitor.py 16 / gpu_tray.py 6 / tests 10`，§169 轮复测未变（后两个数比 §165 记录的 5/5 大，增量来自 §166 并入的第二写者内容，见 §166 踩过的坑；约定是别新增）。
+- 本文档 194 节、10930 行，最新节号 §194（§192 节文已按实测结论重写，节号连续，没有从 §191 跳号的问题），且**节号有倒挂**（§108 排在 §105 前面，尾部 §92 在 §87 前面）。查某件事按节号搜（`grep -n "^## 105\."`），别按物理位置读；新轮次请续号并顺手确认没有比它更大的号。§176-§181 六节已 commit + push（`7a72eec` / `d969912`）；**§182-§193 十二节已 commit**(`64bbcb7`/`00c22b4`/`b222ac1` 代码、`a9c0d87`/`cdf52ae` 及本轮 docs 提交)、**尚未 push**，等放行；现网 exe 仍不含 §176-§193，见下文现网状态。
 - 现网状态（2026-11-29 22:06 已换活实例, §192+§193 均已上线）：`GPUMigrate.exe --ensure` 父子对存活, PID **64800/146520**(换前 976/30228, 11-28 启动、不含 §176-§193 任何修复); 面板 `127.0.0.1:8787` HTTP 200; exe 是 `8b3e4db`(含 §193 的 HEAD) 重新构建的, 字节码与仓库源码**逐项等同**(gpu_tray 按 `sig()` 比对 equal=True); 上一版构建曾因 Python 3.14 的 Tcl 库打包成 zip(报 `//zipfs:/lib/tcl/tcl_library`)、PyInstaller 6.20 的 `pyi_rth__tkinter` 找不到 `_tcl_data` 而在启动即死—— 现在用 `.tmptest/build_onefile_tcl.py` 把两个 zip 解平到 `_tcl_data/`、`_tk_data/` 顶层再打。
 - 现网状态：`GPUMigrate.exe --ensure` 父子对存活（11-09 04:11 换上的新实例，PID 28860/35560，§175 落地后的同步轮；换前 28076/28164），看门狗 `GPUMigrateWatchdog` 每 2 分钟一次，面板 `127.0.0.1:8787` 正常（head 三条 meta 完整、无幽灵文本、阈值线 `x1=0 y1=10.7 x2=300 y2=10.7` 实测正常，迁移态列/汇总卡/火花线都在）。**现网 exe 是 11-09 04:09 重建的构建**（两个 spec 构建 + 冒烟全过，十四条字节码级断言全过——§166 阈值线/`_FORM_BLOCK_GAP`、§167+§173 `_detail_build` 的 `LOAD_GLOBAL _CTL_GAP`==3(按钮行两处 + 值列一处)、§175 `_settings_build` 的 `LOAD_GLOBAL _CTL_GAP`==2(两个名单行值列, 改前 0 处)/模块级 `_DETAIL_WRAP_PX`=345(补账只改注释不改值)、§169 `_DETAIL_BTN_PAD_Y=8`/两表单框无 expand/全模块 expand==3、§170 `th,td{padding:8px 10px;line-height:15px;`/`_ROW_H=32`、§171 viewport 完整/color-scheme 独立/无 `width=device-width,<meta` 粘团签名），含 §155-§175 全部间距修复（§170 Web 行高、§171 head、§172 折行注释/守卫、§173 详情窗键名列->值列 6px、§174 `#gpuinfo` 规则、§175 设置窗两个名单段键名列->值列 6px + 折行守卫 6px 补账），§109 的崩溃日志滚动、§110 的温度保住、PDH 展开上界这些老修复同样已在其中。`gpu_monitor_crash.log` 的性质见 §109 —— 它是原生故障现场记录，**不是**死亡证明，§105 里"0 字节 = 没崩"和"165 条 = 一直崩"两种读法都错。
 
@@ -10847,4 +10847,84 @@ DPI 感知(`run_tray` 就是这么做的, 注释里写着"必须早于 TrayApp")
    在里面问 Tk: 第一版问真机, 怎么替身都不同源。
 3. 老用例默认"固定预留 80"是世界观的一部分, 改口径时它们会一起红 ——
    这次红了 4 条, 全是断言旧写法/旧数值。逐条按新语义重写, 而不是放宽。
+
+
+## 194. 续一百九十三：拖出屏幕的窗口存了脏坐标；"露一点"被当成"抓得到"(布局/存档卫生)
+
+### 两处毛病
+
+**一、存盘不过筛子。** `on_close` 把 `root.geometry()` 原样写进
+`panel_ui.json`, 而 `_onscreen_geometry` 只在**读档**那一侧跑。于是
+用户把窗口拖出屏幕(或拖到已拔掉的副屏)再关窗, 文件里就落下
+`1040x680+2500+300` 这种根本开不出来的坐标:
+
+  - 人眼去看 panel_ui.json, 读到的是错的;
+  - 读档那道筛子从"防人肉手改"变成了唯一防线, 一旦读档路径被绕过
+    (某个平台提前 return、某个分支忘了走)脏值就直接生效。
+
+写的时候就写成合法值, 读的那一侧才只剩兜底作用。
+
+**二、可见性判据比"能不能抓"还严。** 原判据是"标题栏至少留 120x30
+在屏内"。实测 `1020x360+1200+40` 在 1280 宽的屏上: 可见区间
+[1200, 1280), 露出 **80px** —— 足够点到边框把它拖回来, 却被判成
+越界, 位置整个丢弃、退回屏幕中央。用户只是把窗口推出了右缘一点点,
+关掉再开就跳回中间, 而且他不知道自己越了界。
+
+### 修法
+
+- 存盘前过**同一道** `_onscreen_geometry`(`_screen_size(root)` 取屏宽高)。
+- 可见性判据改成"屏幕上还留不留得下一个能下手的条带":
+
+      vis_w = min(screen_w, x + w) - max(0, x)
+      vis_h = min(screen_h, y + h) - max(0, y)
+      if vis_w < _MIN_GRAB_PX or vis_h < _MIN_GRAB_PX: 丢弃
+
+  `_MIN_GRAB_PX = 48`: Windows 标题栏按钮最小 32px, 48 是"点得到 +
+  拖得动"的下限。低于它, 窗口在角上只露个指甲盖, 和完全在屏外是一回事。
+- 默认几何改成带坐标的 `_DEFAULT_GEOMETRY = "1040x680+0+0"`。原来写
+  `1040x680`, 再筛一次会变成 `+0+0` —— 同一个函数对同一个窗口给出两种
+  写法, 存盘与读档永远对不上。这条是幂等性用例抓出来的。
+
+### 明确**不动**的一条
+
+往左探出半截(`x=-50`)是用户自己摆的: 一边靠墙、一边露出正文, 是很
+常见的用法。硬拉回 0 等于改他的布局 —— 老用例
+`test_a_partially_offscreen_window_is_kept` 从 §182 起就钉着这个,
+本轮保留。
+
+第一版我确实加了左缘收敛(`if x < 0: x = 0`), 全量跑红 3 条才发现与
+这条设计冲突。那是**设计意图**不是遗漏, 撤回。
+
+### 落地
+
+- `gpu_tray.py`:
+  - `_MIN_GRAB_PX = 48`。
+  - `_DEFAULT_GEOMETRY = "1040x680+0+0"`, `_onscreen_geometry` 的
+    `default` 参数改用它。
+  - `_onscreen_geometry`: 可见性判据换成 `vis_w/vis_h >= _MIN_GRAB_PX`;
+    `x` 仍只收右缘(左缘保留)。
+  - `on_close`: 写盘前过 `_onscreen_geometry`。
+- 测试:
+  - 新类 `SavedGeometryIsAlreadyLegal` 2 条: 存盘走筛子、筛子幂等。
+  - `TrayPanelGeometryGuard` 补 2 条: 够抓的保留(`+1200` -> `+260`);
+    阈值钉死 48。原"整个在屏幕外"用例重写(去掉 `+1200`, 加入
+    `+1250` / `+600+700` 两个真抓不到的位置)。
+  - 老的默认值断言统一改指 `gt._DEFAULT_GEOMETRY`(5 处), 免得再写死格式。
+
+### 验证
+
+- 全量两种跑法:
+  - `python -X utf8 -B tests/test_gpu_monitor.py` -> **Ran 821 tests, OK**(135.7s)
+  - `python -X utf8 -B -m unittest discover -s tests` -> **Ran 821 tests, OK**(144.6s)
+  (基线 817, 本轮 +4。)
+- 变异验证 5 条全红: 存盘不过筛子 / 默认值不带坐标 / 可见性退回 1px
+  重叠 / 左缘强拉回 0 / 阈值改成 200。
+
+### 顺带记档
+
+1. **老用例红不一定是老用例过时**。M4 变异(左缘强拉回 0)打红的是
+   `test_a_partially_offscreen_window_is_kept` —— 那不是阻挠, 那是在
+   提醒"用户有意为之的摆放不许动"。改代码前先看清它在守什么。
+2. **幂等性值得单独测**。`_onscreen_geometry` 对默认值给出第二种写法,
+   平时看不出来, 一写盘一读档就错位。
 
