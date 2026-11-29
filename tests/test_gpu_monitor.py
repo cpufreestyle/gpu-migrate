@@ -13773,7 +13773,7 @@ class PanelColumnsRefitWhenTheWindowNarrows(unittest.TestCase):
         if widths is not None:
             with io.open(os.path.join(tmp, "panel_ui.json"), "w",
                          encoding="utf-8") as fh:
-                _json.dump({"geometry": "1040x%d" % gt._PANEL_MIN_H,
+                _json.dump({"geometry": gt._DEFAULT_GEOMETRY,
                             "topmost": False, "filter": "", "sort": {},
                             "widths": widths}, fh)
         root = _tk.Tk()
@@ -15421,7 +15421,7 @@ class PanelBlockGapBeatsTableRowGap(unittest.TestCase):
             app._panel_build()
             win = [w for w in root.winfo_children()
                    if isinstance(w, _tk.Toplevel)][-1]
-            win.geometry("1040x%d" % gt._PANEL_MIN_H)
+            win.geometry(gt._DEFAULT_GEOMETRY)
             for _ in range(10):
                 root.update_idletasks()
             root.update()
@@ -16178,17 +16178,49 @@ class TrayPanelGeometryGuard(unittest.TestCase):
                      "1040x590+1+2+3", "1040x590++100", "1020X360",
                      "1040x590+", "   ", None, 5, [], {}):
             got = gt._onscreen_geometry(junk, 1280, 720)
-            self.assertEqual(got, "1040x%d" % gt._PANEL_MIN_H,
+            self.assertEqual(got, gt._DEFAULT_GEOMETRY,
                              "%r 喂给 root.geometry() 会炸, 该退回默认" % (junk,))
 
     def test_a_geometry_saved_off_the_current_desktop_is_dropped(self):
-        """副屏拔了之后, +5000+5000 / -3000+0 / 贴着右边缘都要退回默认。"""
+        u"""副屏拔了之后, 屏幕里一点都抓不到的窗口要退回默认。
+
+        判据是"屏幕上还留没留下一个能下手的条带"(_MIN_GRAB_PX), 不是
+        "有没有 1px 重叠": 只在角上露出 20px 的窗口点不到标题栏也拖不动,
+        和完全在屏幕外是一回事。
+
+        `1020x360+1200+40` 在 1280 宽的屏上露出 80px —— 够抓, 所以它
+        不在这条里(见 test_a_window_with_a_grabbable_edge_is_kept)。
+        """
         import gpu_tray as gt
         for gone in ("1020x360+5000+5000", "1020x360-3000+0",
-                     "1020x360+1200+40", "1020x360+0+900"):
+                     "1020x360+0+900", "1020x360+1250+40",
+                     "1020x360+600+700"):
             self.assertEqual(gt._onscreen_geometry(gone, 1280, 720),
-                             "1040x%d" % gt._PANEL_MIN_H,
-                             "%s 整个在屏幕外, 开出来等于没有" % gone)
+                             gt._DEFAULT_GEOMETRY,
+                             "%s 屏幕里抓不到, 开出来等于没有" % gone)
+
+    def test_a_window_with_a_grabbable_edge_is_kept(self):
+        u"""露出一个够抓的条带就保留用户的位置, 不许当成"越界"丢掉。
+
+        1020x360 在 1280 宽的屏上 x=1200: 右边露出 80px。上一版按
+        "标题栏至少留 120px" 判, 80 < 120 就整个丢弃、位置退回默认 ——
+        用户把窗口推出右缘一点点, 关掉再开就跳回屏幕中央。80px 足够
+        点到边框并拖回来, 该保留。
+        """
+        import gpu_tray as gt
+        got = gt._onscreen_geometry("1020x360+1200+40", 1280, 720)
+        self.assertNotEqual(got, gt._DEFAULT_GEOMETRY,
+                            u"够抓的窗口被当成越界丢掉了")
+        # 宽 1020 在 1280 的屏上, 右缘 2220 越界 -> x 收回 260;
+        # 高 360 提到保底 680, 40+680 > 720 -> y 收到 0。
+        self.assertEqual(got, "1020x%d+260+0" % gt._PANEL_MIN_H,
+                         u"位置没保留/没收回屏内: %r" % got)
+
+    def test_the_grab_threshold_is_nailed_down(self):
+        u"""48px 是「最小可抓条带」, 它决定什么样的窗口算能看到。"""
+        import gpu_tray as gt
+        self.assertEqual(gt._MIN_GRAB_PX, 48,
+                         u"可抓阈值被改过: 它决定露多少才算看得见")
 
     def test_a_window_too_short_to_show_everything_is_raised(self):
         u"""矮窗口要提到保底高度, 否则趋势图和底部两行被压扁。
@@ -16404,6 +16436,40 @@ class TrayPanelHeightCeiling(unittest.TestCase):
         self.assertIn("_work_area_in_tk",
                       _inspect.getsource(gt._panel_ceiling),
                       u"正常路径不走工作区了")
+
+
+class SavedGeometryIsAlreadyLegal(unittest.TestCase):
+    u"""存盘时必须过一遍和读档同一道筛子(§194)。
+
+    `on_close` 原来把 `root.geometry()` 原样写进 panel_ui.json, 而读档
+    那一侧才过 `_onscreen_geometry`。于是用户把窗口拖出屏幕(或拖到已拔
+    掉的副屏)之后关窗, 文件里就落下一个越界坐标:
+
+      - 人眼去看 panel_ui.json, 读到的是 "1040x680+2500+300" 这种根本
+        开不出来的值;
+      - 读档侧那道筛子本来只是"防手改", 现在成了唯一防线; 一旦读档路径
+        变了(比如某个平台提前 return), 脏值就直接生效。
+
+    写的时候就写成合法值, 读的那一侧才只剩兜底作用。
+    """
+
+    def test_the_close_handler_clamps_before_writing(self):
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        tail = body[body.find("def on_close():"):]
+        self.assertIn("_onscreen_geometry", tail,
+                      u"存盘没走读档那道筛子: 越界坐标会落进文件")
+
+    def test_the_clamped_value_matches_what_the_reader_would_accept(self):
+        u"""写进去的值, 读回来必须一字不改(idempotent)。"""
+        import gpu_tray as gt
+        for raw in ("1040x680+2500+300", "1040x1400+0+0",
+                    "1040x680+1500+900", "1040x703+64+64"):
+            once = gt._onscreen_geometry(raw, 1920, 1080)
+            twice = gt._onscreen_geometry(once, 1920, 1080)
+            self.assertEqual(once, twice,
+                             u"%r -> %r -> %r: 筛子不稳定"
+                             % (raw, once, twice))
 
 
 class TrayPanelBuildFailureIsLoud(unittest.TestCase):

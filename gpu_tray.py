@@ -1623,6 +1623,11 @@ _PANEL_MIN_H = 680
 # 和矮窗口被 pack 压扁是用户看得见的同一种"面板少了一半", 只是一个
 # 向上一个向下。
 _PANEL_TASKBAR_RESERVE = 80   # 只在**取不到**工作区时的退化预留
+# 读档时判断"这个窗口还能不能抓回来"的最小可见宽/高(像素)。低于这个
+# 尺寸, 用户在屏上既看不到标题栏也拖不动它 —— 和整个在屏幕外一样,
+# 该退回默认位置。取 48 是按 Windows 标题栏按钮(最小 32px)再留一点
+# 余量: 48px 的条带足够点到、也足够拖。
+_MIN_GRAB_PX = 48
 
 
 def _screen_work_area():
@@ -1718,8 +1723,14 @@ def _panel_top(screen_h):
     return 0
 
 
-def _onscreen_geometry(text, screen_w, screen_h,
-                       default="1040x%d" % _PANEL_MIN_H):
+# 默认几何**必须带坐标**: 不带的话 `_onscreen_geometry` 对"整窗在外"的
+# 输入返回 "1040x680", 而再筛一次这个默认值会解析成 +0+0 并输出
+# "1040x680+0+0" —— 同一个函数对同一个窗口给出两种写法, 存盘与读档
+# 就永远对不上(§194 的幂等性用例抓到的)。
+_DEFAULT_GEOMETRY = "1040x%d+0+0" % _PANEL_MIN_H
+
+
+def _onscreen_geometry(text, screen_w, screen_h, default=_DEFAULT_GEOMETRY):
     """拿得出手的 geometry: 形状不对或整窗在屏幕外, 就还给默认值。
 
     Tcl 对"窗口开在看不见的地方"一声不吭: 面板上次拖到副屏, 副屏拔了
@@ -1737,7 +1748,18 @@ def _onscreen_geometry(text, screen_w, screen_h,
     if parsed is None:
         return default
     w, h, x, y = parsed
-    if x + 120 < 0 or x > screen_w - 120 or y + 30 < 0 or y > screen_h - 30:
+    # 只有"根本抓不住"的窗口才丢弃。判据不是"有没有 1px 重叠", 而是
+    # **屏幕里还剩一个能下手的宽度**:
+    #   横向: 可见宽 < _MIN_GRAB_PX, 或 x 已经整块在右边外面
+    #   纵向: 可见高 < _MIN_GRAB_PX, 或 y 已经整块在下边外面
+    # 一个窗口若只在屏幕角上露出指甲盖大小, 用户既点不到标题栏也拖不动
+    # 它 —— 和完全在屏幕外是一回事, 留着等于"面板打不开"。
+    # 上一版用的是"标题栏至少留 120x30 在屏内", 比这个还严: 1020x360
+    # 的窗口在 1280 屏上 x=1200(可见 80px, 能抓到边)也被丢弃。
+    vis_w = min(screen_w, x + w) - max(0, x)
+    vis_h = min(screen_h, y + h) - max(0, y)
+    if (vis_w < _MIN_GRAB_PX or vis_h < _MIN_GRAB_PX
+            or x >= screen_w or y >= screen_h):
         return default
     # 保底高度: 矮窗口提到 _PANEL_MIN_H, 位置不动(用户摆的地方算数)
     if h < _PANEL_MIN_H:
@@ -1762,6 +1784,10 @@ def _onscreen_geometry(text, screen_w, screen_h,
         y = max(floor, min(y, ceiling - h))
     if y < floor:
         y = floor
+    # 左缘**不收**: 往左探出半截是用户自己摆的(一边靠墙、一边露出
+    # 正文), 硬拉回 0 等于把他摆的位置改掉 —— 老用例
+    # `test_a_partially_offscreen_window_is_kept` 正是钉这个的。
+    # 只有右缘越过屏幕才收(那是"看不见的部分", 收回来能多显示一点)。
     if x + w > screen_w:
         x = max(0, screen_w - w)
     return "%dx%d%+d%+d" % (w, h, x, y)
@@ -3170,7 +3196,15 @@ class TrayApp:
                 self.panel_open = False
                 self._ui_windows -= 1
                 try:
-                    ui = {"geometry": root.geometry(),
+                    # geometry 过一遍**和读档同一道筛子**再存(§194)。
+                    # 不过筛子的话, 用户把窗口拖出屏幕/拖到已拔掉的副屏
+                    # 之后关窗, panel_ui.json 里就落下一个越界坐标 ——
+                    # 下次靠读档时再筛, 用户看到的是"位置没记住", 而且
+                    # 文件里的人眼读数也是错的。写的时候就是合法值,
+                    # 读的那一侧就只剩兜底作用。
+                    _gsw, _gsh = _screen_size(root)
+                    ui = {"geometry": _onscreen_geometry(
+                              root.geometry(), _gsw, _gsh),
                           "topmost": top_on[0],
                           "filter": self.filter_text,
                           "sort": dict(self.sort_state),
