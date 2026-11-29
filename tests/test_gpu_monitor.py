@@ -11534,6 +11534,109 @@ class TrayStartupFailure(unittest.TestCase):
         self.assertIn("pystray", logged)
 
 
+class SnapshotIsNormalizedBeforeItIsPublished(unittest.TestCase):
+    u"""监控侧少给几个键, 托盘也必须能画(§195)。
+
+    22:48 的实际日志里, 当前实例出过一次 `KeyError: 'igpu_luids'` ——
+    `_refresh_tree` 在拼状态行时裸取 `snap["igpu_luids"]`。只要
+    `self.snapshot` 里缺这一个键, 状态行以下的表格与计数全都不画,
+    而 `_safe_refresh` 只记一次, 用户看到的就是面板"定住了"。
+
+    监控侧的 hook 字典本来就该带全键(有契约测试钉), 但"该带"不等于
+    "一定带": 监控刚启动、热重载读到半份配置、以后有人改 hook 的 dict,
+    任何一条都会让托盘永久停在一张空表上。所以归一只放在托盘这边。
+    """
+
+    CONTRACT = ("util_by_pid", "gpu_all_by_pid", "dgpu_util_by_pid",
+                "shared_by_pid", "dedicated_by_pid", "igpu_luids",
+                "dgpu_luids")
+
+    def test_a_snapshot_missing_igpu_luids_is_filled_in(self):
+        import gpu_tray as gt
+        norm = gt.TrayApp._normalize_snapshot(
+            {"util_by_pid": {1: 5.0}, "snap_ts": 0})
+        for key in self.CONTRACT:
+            self.assertIn(key, norm, u"归一化后仍缺 %s" % key)
+        self.assertEqual(norm["igpu_luids"], set())
+        self.assertEqual(norm["dgpu_luids"], set())
+
+    def test_an_empty_snapshot_is_filled_not_skipped(self):
+        u"""空 dict 是假值, 不许被当成"没有快照"直接放过。"""
+        import gpu_tray as gt
+        norm = gt.TrayApp._normalize_snapshot({})
+        self.assertIsNotNone(norm)
+        for key in self.CONTRACT:
+            self.assertIn(key, norm, u"空快照归一化后缺 %s" % key)
+
+    def test_none_stays_none(self):
+        u"""真没有快照时不许伪造一份 —— "还没采到"与"采到但键不全"是两回事。"""
+        import gpu_tray as gt
+        self.assertIsNone(gt.TrayApp._normalize_snapshot(None))
+
+    def test_existing_values_are_not_overwritten(self):
+        u"""补齐只补缺的, 已有的值一个都不许动。"""
+        import gpu_tray as gt
+        src = {"igpu_luids": {"luid-a"}, "util_by_pid": {7: 42.5},
+               "snap_ts": 1234, "threshold": 55}
+        norm = gt.TrayApp._normalize_snapshot(src)
+        self.assertEqual(norm["igpu_luids"], {"luid-a"})
+        self.assertEqual(norm["util_by_pid"], {7: 42.5})
+        self.assertEqual(norm["snap_ts"], 1234)
+        self.assertEqual(norm["threshold"], 55)
+
+    def test_the_caller_snapshot_is_not_mutated(self):
+        u"""归一化返回副本, 别把调用方那份也改掉。"""
+        import gpu_tray as gt
+        src = {"util_by_pid": {1: 1.0}}
+        before = dict(src)
+        gt.TrayApp._normalize_snapshot(src)
+        self.assertEqual(src, before)
+
+    def test_a_normalized_stripped_snapshot_still_renders(self):
+        u"""真建一次面板: 只给 snap_ts 也必须能画出来, 不许抛。"""
+        import threading
+        import json as _json
+        import tkinter as _tk
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p195_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "config.json")
+        with io.open(cfg, "w", encoding="utf-8") as fh:
+            _json.dump({"threshold_percent": 40}, fh)
+        root = _tk.Tk()
+        root.withdraw()
+        saved = (gt._FONT_UI, gt._UI_FILE, gt.pid_to_name)
+        try:
+            gt._rebuild_fonts()
+            gt._apply_fluent_theme()
+            gt.pid_to_name = lambda p: ("proc.exe", "C:/proc.exe")
+            app = object.__new__(gt.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app.panel_open = False
+            app.lock = threading.Lock()
+            app._last_render_sig = None
+            app.config_path = cfg
+            app.sort_state = {"col": "auto", "desc": True}
+            app.snapshot = gt.TrayApp._normalize_snapshot({"snap_ts": 0})
+            app.filter_text = ""
+            app._name_cache = {}
+            app._name_ts = 0.0
+            app._pref_cache = {}
+            app._pref_ts = 0.0
+            app.monitor_dead = False
+            app.paused = False
+            app._refresh_err = None
+            gt._UI_FILE = os.path.join(tmp, "panel_ui.json")
+            app._panel_build()
+            self.assertIsNone(app._refresh_err,
+                              u"残缺快照归一化后仍让刷新链抛: %r"
+                              % (app._refresh_err,))
+        finally:
+            gt._FONT_UI, gt._UI_FILE, gt.pid_to_name = saved
+            root.destroy()
+
+
 class TrayRefreshFailure(unittest.TestCase):
     """面板刷新失败: 不能抛给 after 链, 也不能一声不吭, 更不能刷屏。"""
 

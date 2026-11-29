@@ -2377,7 +2377,43 @@ class TrayApp:
             time.sleep(0.5)
         return not self.stop
 
+    @staticmethod
+    def _normalize_snapshot(snap):
+        """把监控线程给的快照补成_ refresh_tree 需要的完整形状。
+
+        只补**缺失的类型化默认值**, 不动已有的值: 缺 igpu_luids 补空集合,
+        缺 util_by_pid 补空 dict, 缺 snap_ts 补 0。这样面板渲染一条都
+        不缺键, 代价是那一轮显示"暂无数据"而不是整棵表不画。
+
+        为什么防守在托盘这一侧: 监控侧的 hooks 字典本来就该带全键(有
+        契约测试钉), 但"该带"不等于"一定带" —— 监控刚启动、热重载
+        读到半份配置、以后有人改 hook 的 dict, 任何一条都会让托盘拿着
+        残缺快照永久停在一张空表上, 而日志里只有一行 KeyError。
+        """
+        if snap is None:
+            return snap
+        out = dict(snap)
+        for key in ("util_by_pid", "gpu_all_by_pid", "dgpu_util_by_pid",
+                    "shared_by_pid", "dedicated_by_pid", "kind_cache",
+                    "pid_names", "pid_prefs"):
+            if key not in out:
+                out[key] = {}
+        for key in ("igpu_luids", "dgpu_luids"):
+            if key not in out:
+                out[key] = set()
+        for key in ("snap_ts", "threshold", "rounds", "hits", "migrations"):
+            if key not in out:
+                out[key] = 0
+        if "history" not in out:
+            out["history"] = []
+        return out
+
     def _on_sample(self, snap):
+        # 走类上的静态方法而不是 self.: 托盘的单测替身未必带全方法表,
+        # 而这里补键的行为与实例状态无关。
+        snap = TrayApp._normalize_snapshot(snap)
+        with self.lock:
+            self.snapshot = snap
         with self.lock:
             self.snapshot = snap
         total = max(snap["util_by_pid"].values()) if snap["util_by_pid"] else 0.0
