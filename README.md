@@ -555,6 +555,13 @@ python gpu_monitor.py --unset-all
   真机(1920×1080、任务栏 60px): 上限 1000 → **1020**, 面板底 767 < 1020。新类
   `PanelStopsAtTheRealWorkArea` 10 条; 变异验证 6 条全红; 老的 `TrayPanelHeightCeiling`
   全套改成显式替身工作区(不再跟着跑测试的机器变)。
+- **托盘把"快照一定有全部键"当成前提 —— 少一个键整张表不画(§195)**: `_refresh_tree` 拼状态行时
+  裸取 `snap["igpu_luids"]`, 只要 `self.snapshot` 缺这一个键就抛 `KeyError`, 而 `_safe_refresh` 只记
+  一次日志 —— 用户看到的是表格"定住了"。监控侧其实每次都带全 21 个键(真跑 4 轮核对过, 另有契约
+  测试钉着), 但"该带"不等于"一定带"(监控刚起、热重载读到半份配置、以后改 hook 的 dict)。
+  现在 `TrayApp._normalize_snapshot()` 在发布前补齐缺的键: 缺的 dict 补空 dict、缺的 luid 集合
+  补空集合、缺的计数补 0; **只补不改**, 返回副本, 且只对 `None` 短路(空 dict 是假值, 不许跳过)。
+  新类 `SnapshotIsNormalizedBeforeItIsPublished` 6 条。
 - **窗口拖出屏幕后, 存盘存的是脏坐标; 而「露一点」和「抓得到」被当成一回事(§194)**: 两个毛病。
   ① `on_close` 把 `root.geometry()` **原样**写进 `panel_ui.json`, 筛子只在读档那一侧 —— 用户把
   窗口拖出屏幕(或拖到已拔掉的副屏)再关窗, 文件里就落下 `1040x680+2500+300` 这种开不出来的值;
