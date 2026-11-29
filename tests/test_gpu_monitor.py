@@ -15013,6 +15013,130 @@ class TreeColumnWidthsFitTheirContent(unittest.TestCase):
             root.destroy()
 
 
+class PanelStopsAtTheRealWorkArea(unittest.TestCase):
+    u"""面板下界必须用**真实工作区**, 不是"屏幕高减固定预留"(§193)。
+
+    上一版写死 `_PANEL_TASKBAR_RESERVE = 80`(照 48px 任务栏 + 32 余量)。
+    任务栏高度本身随 DPI 变(120dpi 下 60px, 175% 下约 84px), 于是这个
+    数在两个方向都会错, 实测:
+
+    | 任务栏 | 固定预留的上限 | 真实工作区底 | 差 |
+    |---|---|---|---|
+    | 60px(本机 120dpi) | 1000 | 1020 | 少 20px(白矮一截) |
+    | 48px(800x600) | 520 | 552 | 少 32px |
+    | 96px(平板模式) | 1000 | 984 | 多 16px(压任务栏) |
+    | 120px(超大图标) | 1000 | 960 | 多 40px |
+
+    多出来的那几 px 就是趋势图/状态行被任务栏盖住的那一截。
+    """
+
+    def _stub(self, area, phys_h):
+        u"""把工作区与物理屏高**成对**替身。
+
+        两个必须一起替: 换算比例 = 传入屏高 / 物理屏高, 只替工作区
+        的话比例会拿真机的分母来算, 用例就跟着跑测试的机器变。
+        """
+        import gpu_tray as gt
+        saved = (gt._screen_work_area, gt._physical_screen_h)
+        gt._screen_work_area = lambda: area
+        gt._physical_screen_h = lambda: phys_h
+
+        def _restore():
+            gt._screen_work_area, gt._physical_screen_h = saved
+        self.addCleanup(_restore)
+
+    def test_the_ceiling_comes_from_the_work_area(self):
+        import gpu_tray as gt
+        self._stub((0, 0, 1920, 984), 1080)
+        self.assertEqual(gt._panel_ceiling(1080), 984,
+                         u"上限没取工作区底边")
+
+    def test_the_ceiling_falls_back_when_the_area_is_missing(self):
+        import gpu_tray as gt
+        self._stub(None, 1080)
+        self.assertEqual(
+            gt._panel_ceiling(1080), 1080 - gt._PANEL_TASKBAR_RESERVE,
+            u"取不到工作区时没退回固定预留")
+
+    def test_a_top_docked_taskbar_pushes_the_window_down(self):
+        u"""任务栏停在屏幕顶部时, 窗口 y=0 会压住它。"""
+        import gpu_tray as gt
+        self._stub((0, 96, 1920, 1080), 1080)
+        self.assertEqual(gt._panel_top(1080), 96,
+                         u"上界没取工作区 top")
+        out = gt._onscreen_geometry("1040x680+0+0", 1920, 1080)
+        self.assertEqual(out, "1040x680+0+96",
+                         u"停在顶部的任务栏被窗口盖住了: %r" % out)
+
+    def test_a_window_taller_than_the_work_area_is_shortened(self):
+        import gpu_tray as gt
+        self._stub((0, 0, 1920, 984), 1080)
+        out = gt._onscreen_geometry("1040x1050+0+0", 1920, 1080)
+        self.assertEqual(out, "1040x984+0+0",
+                         u"比工作区高的窗口没被收: %r" % out)
+
+    def test_a_window_pushed_past_the_bottom_is_pulled_back(self):
+        import gpu_tray as gt
+        self._stub((0, 0, 1920, 984), 1080)
+        out = gt._onscreen_geometry("1040x680+0+600", 1920, 1080)
+        self.assertEqual(out, "1040x680+0+304",
+                         u"贴底的窗口没被拉回工作区内: %r" % out)
+
+    def test_the_no_taskbar_case_keeps_the_full_screen(self):
+        u"""全屏(自动隐藏任务栏)时工作区就是整块屏, 不该白扣 80px。"""
+        import gpu_tray as gt
+        self._stub((0, 0, 1920, 1080), 1080)
+        self.assertEqual(gt._panel_ceiling(1080), 1080,
+                         u"工作区等于整屏时仍被扣了固定预留")
+
+    def test_the_work_area_is_converted_when_the_scales_differ(self):
+        u"""Tk 屏高 < 物理屏高时, 工作区要按同一比例换算。
+
+        进程若没赶上在第一个 Tk 窗口之前声明 DPI 感知(被拒/老系统),
+        Tk 报的屏高就小于物理屏高。不换算的话 1020 的上限会被塞进一个
+        只有 864 高的 Tk 世界 —— 面板底部照样出屏。实测差 0.8 倍:
+        1020 -> 816。
+        """
+        import gpu_tray as gt
+        self._stub((0, 0, 1920, 1020), 1080)
+        self.assertEqual(gt._panel_ceiling(864), 816,
+                         u"物理工作区没换算到 Tk 图的尺度")
+        self.assertEqual(gt._panel_top(864), 0,
+                         u"top 也该跟着换算")
+
+    def test_a_equal_scale_is_not_converted(self):
+        u"""尺度一致时换算必须是恒等 —— 否则会引入取整误差。"""
+        import gpu_tray as gt
+        self._stub((0, 0, 1920, 1020), 1080)
+        self.assertEqual(gt._panel_ceiling(1080), 1020,
+                         u"尺度一致时不该换算")
+
+    def test_a_degenerate_area_is_ignored(self):
+        u"""工作区比上边还矮时当无效(别算出负上限)。"""
+        import gpu_tray as gt
+        self._stub((0, 500, 1920, 500), 1080)
+        self.assertIsNone(gt._work_area_in_tk(1080),
+                          u"退化工作区没被丢弃")
+        self.assertEqual(
+            gt._panel_ceiling(1080), 1080 - gt._PANEL_TASKBAR_RESERVE,
+            u"退化工作区没退回固定预留")
+
+    def test_the_reserve_constant_is_only_a_fallback(self):
+        u"""固定预留只许在取不到工作区时用, 不许再直接参与计算。"""
+        import gpu_tray as gt
+        body = inspect.getsource(gt._panel_ceiling)
+        self.assertIn("_work_area_in_tk", body,
+                      u"上限没走工作区")
+        self.assertIn("_PANEL_TASKBAR_RESERVE", body,
+                      u"退化分支被删了: 取不到工作区时没有上限")
+        onscreen = inspect.getsource(gt._onscreen_geometry)
+        self.assertNotIn("screen_h - _PANEL_TASKBAR_RESERVE", onscreen,
+                         u"_onscreen_geometry 还在自己算固定预留")
+        build = inspect.getsource(gt.TrayApp._panel_build)
+        self.assertIn("_panel_ceiling", build,
+                      u"面板建窗收尾没走工作区上限")
+
+
 class PanelFloorFollowsTheDpiScaling(unittest.TestCase):
     u"""面板保底高度必须跟着当前 DPI 缩放走, 不许写死默认档的账面(§188)。
 
@@ -15170,8 +15294,10 @@ class PanelFloorFollowsTheDpiScaling(unittest.TestCase):
         tail = body[body.find('root.protocol("WM_DELETE_WINDOW", on_close)'):]
         self.assertIn("winfo_reqheight()", tail,
                       "面板不再按内容现算保底高度: 高 DPI 下状态区会被裁")
-        self.assertIn("_PANEL_TASKBAR_RESERVE", tail,
+        self.assertIn("_panel_ceiling", tail,
                       "现算没有尊重屏幕上界: 高 DPI 下会把底部顶出屏幕")
+        self.assertIn("_work_area_in_tk", inspect.getsource(gt._panel_ceiling),
+                      "上界又退回固定预留了: 任务栏高一点就会盖住底部(§193)")
 
     def test_the_recompute_respects_the_screen_ceiling(self):
         u"""现算不许把窗口顶过 §182 那道屏幕上界。
@@ -15187,8 +15313,8 @@ class PanelFloorFollowsTheDpiScaling(unittest.TestCase):
         import gpu_tray as gt
         body = inspect.getsource(gt.TrayApp._panel_build)
         tail = body[body.find("need = -1"):]
-        self.assertIn("_ceil = _sh - _PANEL_TASKBAR_RESERVE", tail,
-                      "现算没有算屏幕上界")
+        self.assertIn("_ceil = _panel_ceiling(_sh)", tail,
+                      "现算没有算屏幕上界(或又退回固定预留了)")
         self.assertIn("_new = min(got, max(_ceil, _PANEL_MIN_H))", tail,
                       "现算没有把新窗高钳到屏幕上界: 高 DPI 下底部会开在"
                       "屏幕外(§182)")
@@ -16184,19 +16310,60 @@ class TrayPanelHeightCeiling(unittest.TestCase):
     一道管。
     """
 
-    def test_a_window_taller_than_the_work_area_is_clamped(self):
-        """现网存档原样: 1636x1050 在 1707x960 的屏上。"""
+    def setUp(self):
+        u"""把工作区钉成(0, 0, 800, 540), 与下面各用例的"屏幕"分开。
+
+        §193 之后上限取自 SPI_GETWORKAREA, 不替身的话每条用例的结果
+        都跟着跑测试的机器变(上一轮就踩过: 同一份代码在 1920x1080 和
+        1536x864 上结论不同)。这里给一个两套坐标同尺度的中性工作区,
+        用例自己再传 screen_h。
+        """
         import gpu_tray as gt
-        got = gt._onscreen_geometry("1636x1050+271+271", 1707, 960)
-        # 1050 -> 880(960-80); 271+880 越过屏底 -> y 收回 0; 宽 1636 在
+        self._saved = (gt._screen_work_area, gt._physical_screen_h)
+        gt._screen_work_area = lambda: (0, 0, 800, 540)
+        gt._physical_screen_h = lambda: 600
+
+    def tearDown(self):
+        import gpu_tray as gt
+        gt._screen_work_area, gt._physical_screen_h = self._saved
+
+    def test_a_window_taller_than_the_work_area_is_clamped(self):
+        """现网存档原样: 1636x1050 在 1707x960 的屏上。
+
+        工作区替身成 960-80=880: 与旧版的固定预留同值, 这样这条用例
+        继续钉"收高度 + 收位置"的行为, 而不用跟着跑测试的机器变
+        (§193 之后上限取自 SPI_GETWORKAREA)。
+        """
+        import gpu_tray as gt
+        saved = (gt._screen_work_area, gt._physical_screen_h)
+        gt._screen_work_area = lambda: (0, 0, 1707, 880)
+        gt._physical_screen_h = lambda: 960
+        try:
+            got = gt._onscreen_geometry("1636x1050+271+271", 1707, 960)
+        finally:
+            gt._screen_work_area, gt._physical_screen_h = saved
+        # 1050 -> 880; 271+880 越过工作区底 -> y 收回 0; 宽 1636 在
         # 1707 的屏上右边只放得下 71px, x 跟着收。
         self.assertEqual(got, "1636x880+71+0")
 
     def test_a_window_that_fits_the_work_area_is_untouched(self):
+        u"""装得下的窗口一个像素都不动。
+
+        这里的"装得下"按 **SPI_GETWORKAREA 的真实工作区**算, 不再按
+        "屏高 - 80": §193 之后 960 的屏上留 96px 任务栏, 上限就是 864。
+        """
         import gpu_tray as gt
-        ceiling = 960 - gt._PANEL_TASKBAR_RESERVE
-        for txt in ("1040x700+10+10", "1040x%d+0+0" % ceiling):
-            self.assertEqual(gt._onscreen_geometry(txt, 1707, 960), txt)
+        saved = (gt._screen_work_area, gt._physical_screen_h)
+        gt._screen_work_area = lambda: (0, 0, 1707, 864)
+        gt._physical_screen_h = lambda: 960
+        try:
+            for txt in ("1040x700+10+10", "1040x864+0+0"):
+                self.assertEqual(gt._onscreen_geometry(txt, 1707, 960), txt)
+            # 高 1px 就得被收
+            self.assertEqual(gt._onscreen_geometry("1040x865+0+0", 1707, 960),
+                             "1040x864+0+0")
+        finally:
+            gt._screen_work_area, gt._physical_screen_h = saved
 
     def test_the_floor_beats_the_ceiling_on_a_short_screen(self):
         """屏幕比保底高度还矮时不收: 内容被挤掉比底部压任务栏严重。"""
@@ -16225,9 +16392,18 @@ class TrayPanelHeightCeiling(unittest.TestCase):
                          "1512x700+0+0")
 
     def test_the_reserve_is_nailed_down_in_code(self):
-        """保留量 80 = 48px 任务栏 + 32px 余量(本机 SPI_GETWORKAREA 实测)。"""
+        u"""80 只是**取不到工作区时**的退化值(48px 任务栏 + 32px 余量)。
+
+        §193 之后正常路径一律走 SPI_GETWORKAREA; 这个常量还留着是为了
+        老系统/调用失败时别彻底没有上限 —— 所以值本身仍要钉住, 免得
+        有人顺手改成 200 把面板压矮。
+        """
         import gpu_tray as gt
         self.assertEqual(gt._PANEL_TASKBAR_RESERVE, 80)
+        import inspect as _inspect
+        self.assertIn("_work_area_in_tk",
+                      _inspect.getsource(gt._panel_ceiling),
+                      u"正常路径不走工作区了")
 
 
 class TrayPanelBuildFailureIsLoud(unittest.TestCase):

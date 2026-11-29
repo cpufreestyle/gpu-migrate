@@ -1603,16 +1603,119 @@ _HEAD_PAD_Y = 5
 # 账面 640 -> 676, 这个数跟着 644 -> 680。
 _PANEL_MIN_H = 680
 
-# 窗口高度的上限保留量: 任务栏 + 余量。_PANEL_MIN_H 管"太矮挤爆内容",
-# 这个数管"太高底部搬出屏幕" —— 同一处毛病的两个方向。本机实测
-# SPI_GETWORKAREA: 屏 1707x960, 工作区 1707x912, 任务栏 48px(133% DPI
-# 下也是 48), 取 80 = 48 + 32 余量, 深色/亮色、左右停靠的任务栏都不止
-# 48 时也罩得住。没有这道上限时: 用户在小屏上把窗口拉高过一次,
-# panel_ui.json 就存下一个比屏幕还高的 geometry(现网实例存的是
-# 1636x1050, 屏只有 1707x960), 之后每次开面板, 趋势图和底部两行状态
-# 整块在屏幕外 —— 和矮窗口被 pack 压扁是用户看得见的同一种"面板少了
-# 一半", 只是一个向上一个向下。
-_PANEL_TASKBAR_RESERVE = 80
+# 窗口高度的上限: 用**真实工作区**(SPI_GETWORKAREA)的底边, 不再拿
+# "屏幕高 - 固定预留"估。_PANEL_MIN_H 管"太矮挤爆内容", 这一条管
+# "太高底部搬出屏幕" —— 同一处毛病的两个方向。
+#
+# 上一版写死 _PANEL_TASKBAR_RESERVE = 80(照着 48px 任务栏 + 32 余量),
+# 两个方向都会错, 实测:
+#   任务栏 60px(本机 120dpi): 上限比真实工作区少 20px —— 白白矮一截
+#   任务栏 48px(800x600 小屏):  少 32px
+#   任务栏 96px(平板模式):      多 16px —— 面板底部 16px 压到任务栏下面
+#   任务栏 120px(超大图标):      多 40px
+# 任务栏高度本身就随 DPI 缩放变(120dpi 下 60px, 175% 下约 84px), 任何
+# 写死的"屏幕高 - N"都会在某个缩放下错。工作区是系统算好的那个数:
+# 任务栏停在上/下/左/右、自动隐藏、多显示器, 都由它兜住。
+#
+# 没有这道上限时的老毛病: 用户在小屏上把窗口拉高过一次, panel_ui.json
+# 就存下一个比屏幕还高的 geometry(现网实例存的是 1636x1050, 屏只有
+# 1707x960), 之后每次开面板, 趋势图和底部两行状态整块在屏幕外 ——
+# 和矮窗口被 pack 压扁是用户看得见的同一种"面板少了一半", 只是一个
+# 向上一个向下。
+_PANEL_TASKBAR_RESERVE = 80   # 只在**取不到**工作区时的退化预留
+
+
+def _screen_work_area():
+    """主屏工作区 (左, 上, 右, 下), 单位与 Tk 一致; 取不到返回 None。
+
+    SPI_GETWORKAREA 给的是**主**显示器的工作区(多屏时不是并集, 这一点
+    和 _screen_size 的虚拟桌面不同): 面板只开在主屏, 用主屏工作区收
+    它的下界才对。任务栏停在哪一边都由系统扣掉。
+
+    调用前必须已经 DPI aware —— 进程在 main() 里就设了
+    SetProcessDpiAwarenessContext, 否则这里拿到的是缩放后的假坐标,
+    和 Tk 的 winfo_screenheight 差一个系数(§192 的探针就栽在这上面)。
+    非 Windows / 调用失败一律返回 None, 调用方退回固定预留。
+    """
+    try:
+        import ctypes.wintypes as wt
+        rect = wt.RECT()
+        if not ctypes.windll.user32.SystemParametersInfoW(
+                0x0030, 0, ctypes.byref(rect), 0):
+            return None
+        left, top = int(rect.left), int(rect.top)
+        right, bottom = int(rect.right), int(rect.bottom)
+    except Exception:
+        return None
+    if right - left <= 0 or bottom - top <= 0:
+        return None
+    return left, top, right, bottom
+
+
+def _physical_screen_h():
+    """物理屏幕高(像素); 拿不到返回 0。
+
+    取 GetSystemMetrics(SM_CYSCREEN) 而不是工作区: 工作区会被任务栏
+    扣掉, 而这里要的是"整块屏"用来和 Tk 的屏高对齐。
+    """
+    try:
+        return int(ctypes.windll.user32.GetSystemMetrics(1))
+    except Exception:
+        return 0
+
+
+def _work_area_in_tk(screen_h):
+    """工作区换算到 Tk 的坐标系 (top, bottom); 拿不到返回 None。
+
+    **两套坐标不是一回事**: SPI_GETWORKAREA 给的是 Win32 物理像素, 而
+    Tk 的 winfo_screenheight 给的是它自己的像素。进程若真按每显示器
+    DPI 声明了(run_tray 在第一个 Tk 窗口之前就调), 两者相等(本机实测
+    都是 1080); 但只要声明晚了一步(被拒/老系统), Tk 报的屏高就会小于
+    物理屏高, 直接拿物理工作区当上限, 面板会被压矮一大截 —— 实测差
+    0.8 倍时 1020 的上限被当成 1020 而 Tk 世界里屏只有 864。
+
+    所以按"screen_h / 物理屏高"换一次, 只在两者明显不等时才换(1px
+    以内当相等, 免得缩放取整来回抖)。screen_h 由调用方传进来而不是
+    在这里问 Tk: 这一层是纯函数, 才测得动。
+    """
+    area = _screen_work_area()
+    if area is None:
+        return None
+    _left, top, _right, bottom = area
+    phys_h = _physical_screen_h()
+    if phys_h > 0 and screen_h > 0:
+        ratio = float(screen_h) / float(phys_h)
+        if abs(ratio - 1.0) > 1e-3:
+            top = int(round(top * ratio))
+            bottom = int(round(bottom * ratio))
+    if bottom <= 0 or bottom <= top:
+        return None
+    return top, bottom
+
+
+def _panel_ceiling(screen_h):
+    """面板高度上限(窗口底边不得越过它)。工作区优先, 拿不到才退化。
+
+    退化值 = 屏幕高 - _PANEL_TASKBAR_RESERVE: 上一版的算法, 在任务栏
+    特别高时会少算, 但总比"完全没有上限"好。
+    """
+    area = _work_area_in_tk(screen_h)
+    if area is not None:
+        return area[1]
+    return screen_h - _PANEL_TASKBAR_RESERVE
+
+
+def _panel_top(screen_h):
+    """面板上边不得越过的线: 任务栏停在屏幕顶部时它就是任务栏底边。
+
+    不是 0 而是工作区的 top —— 上一版只收下界, 任务栏移到顶上时
+    (Windows 11 允许, 且有些用户就这么用)窗口 y=0 会压在任务栏下面。
+    取不到工作区就退回 0(等于不加上界, 与老行为一致)。
+    """
+    area = _work_area_in_tk(screen_h)
+    if area is not None and 0 <= area[0] < screen_h:
+        return area[0]
+    return 0
 
 
 def _onscreen_geometry(text, screen_w, screen_h,
@@ -1643,17 +1746,22 @@ def _onscreen_geometry(text, screen_w, screen_h,
     # 几行表格, 不是为了让趋势图和状态行搬出屏幕。屏幕比保底高度还矮的
     # 极端情况(_PANEL_MIN_H 已经赢了这个上限)不收: 内容被挤掉比底部
     # 压任务栏严重, 保底高度永远优先。
-    ceiling = screen_h - _PANEL_TASKBAR_RESERVE
+    ceiling = _panel_ceiling(screen_h)
     if ceiling > _PANEL_MIN_H and h > ceiling:
         h = ceiling
     # 宽度上限: 宽过虚拟屏就收到虚拟屏。右边没有任务栏这回事, 不用留。
     if w > screen_w:
         w = screen_w
     # 位置跟着收: 只收高度不收位置, y 贴着屏幕底时底部照样溢出(现网
-    # 实例正是 y=271 + 收完的高度仍然越过屏幕底)。屏幕装不下整个窗口时
-    # 保留 y >= 0 —— 窗口顶部不许被顶出屏幕, 那比底部压任务栏更糟。
+    # 实例正是 y=271 + 收完的高度仍然越过屏幕底)。
+    # 上界不是 0 而是工作区 top: 任务栏停在屏幕顶部时, y=0 会压住它。
+    # 屏幕装不下整个窗口时仍以"顶部可见"优先 —— 底部压任务栏比顶部
+    # 被顶出屏幕轻。
+    floor = _panel_top(screen_h)
     if y + h > ceiling:
-        y = max(0, min(y, ceiling - h))
+        y = max(floor, min(y, ceiling - h))
+    if y < floor:
+        y = floor
     if x + w > screen_w:
         x = max(0, screen_w - w)
     return "%dx%d%+d%+d" % (w, h, x, y)
@@ -3133,7 +3241,7 @@ class TrayApp:
                 cur = _parse_geometry(root.geometry())
                 if cur and got > cur[1]:
                     _w, _h, _x, _y = cur
-                    _ceil = _sh - _PANEL_TASKBAR_RESERVE
+                    _ceil = _panel_ceiling(_sh)
                     _new = min(got, max(_ceil, _PANEL_MIN_H))
                     if _new > _h:
                         root.geometry("%dx%d%+d%+d"
