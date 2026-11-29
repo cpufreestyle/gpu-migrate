@@ -507,17 +507,30 @@ python gpu_monitor.py --unset-all
   修复后 1040/900/722/650 四档都没有列出视口, name 593/453/275/203。新类
   `PanelColumnsRefitWhenTheWindowNarrows` 5 条(含"每列宽必须是正数"—— 守恒写成相减时
   会算出负宽度而合计恰好对上)。
-- **长进程名不再被硬切进隔壁列, 改成省略号(§192)**: 用户报"有些地方文字叠在一起"。§190/§191
-  修的是"列在不在视口里", **文字本身**没人管 —— ttk.Treeview 不做省略, 装不下的尾巴直接
-  画到单元格外面, 于是长进程名要么被下一列的数字盖住, 要么干脆不见。实测长名(124 字符)在
-  1040/900/722/650 四档窗宽下全部溢出。现在插入行时按 name 列的**实际可用宽**
-  (列宽 − 单元格内边距)裁, 尾部接 `...`; 装得下的名字原样保留(短名字不该被裁)。拖窄窗口时
-  列宽会重算(§191), 名字也**跟着重裁**(原始名字按 pid 留着, 列宽一变就重裁一次)——
-  否则裁过的名字还是老宽度那一版, 照样叠到隔壁列去。实测四档窗宽下渲染宽 581/445/264/190,
-  全部 ≤ 可用宽 585/445/267/195, name 列右缘均未越过 pid 列起点。新类
-  `ProcessNamesGetAnEllipsisInsteadOfBeingCut` 9 条 +
-  `ProcessNamesFollowTheColumnWhenTheWindowShrinks` 2 条。
-- **面板打不开不再无声无息**: `_panel_build` 的总 except 以前只退窗口计数、复位标志，异常本身吞得干干净净 —— `tray_debug.log` / `tray_error.log` 里一个字都没有，半建的 Toplevel 也没人 `destroy`。于是真出问题时用户看到的是“打开实时面板点了没反应”，而日志里连一行痕迹都没有，想排查都没有抓手；并且每点一次菜单就漏一个看不见的窗口。现在失败会把 traceback 写进 `tray_debug.log`（和 `_safe_refresh` 同一个规矩），并把半建窗口收掉。实测拿真 tkinter 灌 32 种敌意 `panel_ui.json`（`geometry` 畸形 / 越界、`widths` 是字符串或负数、`sort` 列名非法、`filter` / `topmost` 是 list / dict / int），面板全部正常打开。
+- **长进程名被硬切成半个字, 看不出被截过 —— 改成省略号(§192)**: 用户报「有些地方文字叠在一起」。
+  先纠正一条上一轮的误判: 抓屏实测(Treeview 按正确顺序建: `root` -> `_apply_fluent_theme` ->
+  `Treeview`)显示 Treeview **自己就会把超宽文字裁在列界内** —— `"M"*40` 量宽 440px, 墨迹止于
+  x=191.8, 而列右界是 202, 隔壁 pid 列一个像素都没被改动。上一轮「画到隔壁列、两列叠字」的
+  结论, 是探针把 `_apply_fluent_theme()` 跑在 `tk.Tk()` 之前、字体没落到真 root 上, 用默认字体
+  量出来的假象(墨迹比 `Font.measure` 宽 1.4~1.5 倍, 就是那个 bug 的指纹)。真缺陷是**硬切**:
+  名字齐刷刷断在一个字中间, 没有任何提示说它被截过 —— 用户看到的进程名是半个, 却查不出是哪半个。
+  实测长名(124 字符)在 1040/900/722/650 四档窗宽下全部被裁。
+  现在插入行时按 name 列的**文字可用宽**裁(`_tree_col_px`), 尾部接 U+2026 `…`(与 `_fit_text`
+  同一个字形: 三个 ASCII 点实测 11px, `…` 只占 5px, 同样预算下能多留一倍名字); 装得下的名字
+  原样保留。文字可用宽 = 列宽 − 左内边距 12px − 右安全余量 2px: 左内边距是**实测** 10.7px
+  (`style.lookup("Treeview","padding")` 实测是空串, 问不到), 右边 Treeview 自己会裁, 对称留白
+  只会白扔 10px 名字。实测四档窗宽下裁后量宽 575/439/258/185, 对应可用宽 579/439/261/189,
+  全部收在预算内。拖窄窗口时名字**跟着重裁**(原始名字按 pid 存在 `_full_names`), 但只在列宽
+  **真的变了**时重裁一次 —— `<Configure>` 拖动时连发几十次, 每次都重写等于白烧主线程; 重裁后
+  清一次 `_last_render_sig` 让下一轮走完整重画(§181 的闸不能因此作废)。
+  连带修两处**被裁名污染**的地方: ①右键「永不迁移」原来把单元格文本(带省略号)写进
+  `exclude_processes`, 监控侧拿它做 `x.lower()` 精确匹配永远对不上 —— 名单看着加了, 下一轮照样
+  判成候选; 现在走 `_excluded_name()` 按 pid 取全名。②列头 tooltip 原来只查 `identify_column`、
+  不查区域, 鼠标停在**数据行**上也会弹列头那句解释; 现在按 `identify_region` 分流: 表头弹解释,
+  名字列的数据格弹**全名**(悬停恰恰是为了看被裁掉的那截), 并补了屏幕下缘收敛。
+  新类 `ProcessNamesGetAnEllipsisInsteadOfBeingCut` 11 条 + `ProcessNamesFollowTheColumnWhenTheWindowShrinks`
+  2 条 + `ExcludingAProcessWritesItsRealName` 3 条 + `HeaderTipsDoNotHijackDataRows` 4 条 +
+  `ResizingDoesNotReclipOnEveryConfigure` 2 条; 变异验证 9 条全红。
 - **监控循环单轮异常不再杀死整个程序**: 采样循环 `cmd_monitor` 以前只在 `collect_gpu_sample` 外面接了 `OSError`＋聚合 / 进程名 / 注册表回读 / NVML 温度 / 迁移 / 面板回调任意一步抛个非 `OSError`（ctypes `ArgumentError`、解码错、回调里的 bug……），就会一路冒到托盘的 `_monitor_thread`，进而 `self.stop=True` 把**整个托盘退掉** —— `--noconsole` 下用户只看到“程序一直崩溃 / 图标没了”，而日志里连一行原因都没有（托盘那条路径以前只在异常时才写 `tray_error.log`，而进程若被 C 级段错故障拷死连这个文件都不会有）。现在整段循环兜底：一轮里任何 `Exception` 都把 traceback 同时写进 `gpu_monitor.log` 和永远落盘的 `gpu_monitor_error.log`，睡够一个周期再接着跑，宁可少采一帧也不让监控停摆（`KeyboardInterrupt` / `SystemExit` 仍照常退出，不误吞）。真正的 C 级访问冲突（`0xc0000005`）能不能被 Python 接住，取决于**被调方**内部有没有 SEH，不取决于 Python：`install_fault_dump()` 装的 faulthandler 挂的是**向量化**异常处理器，它在被调方自己的 SEH 之前先跑，所以哪怕冲突被 `nvml` / `kernel32` 内部接住、ctypes 照常返回、Python 一个异常都收不到，`gpu_monitor_crash.log` 里也照样落一条 `Windows fatal exception`。本机实测一个实例连跑 17.5 小时写了 165 条这种转储，五条线程 ID 全程一致、期间没有一次重启 —— **这份文件是原生故障现场记录，不是死亡证明**，判死活要拿它去对 `gpu_monitor.log` 里的“启动监控”行有没有重启（真被内核干掉的进程反而一条都写不出来，那一路才由 2 分钟一次的看门狗兜底）。现在这个文件**新建**时（首次运行或刚滚走）开头会写一行说明，旧文件超过 1MB 先滚成 `gpu_monitor_crash.log.1`，`gpu_monitor_crash.log` / `gpu_monitor_error.log` 也都登记进了 `.gitignore`（有测试从源码扫 `os.path.join(_DIR, "*.log")` 来守这张表，新加日志忘了登记会当场红）。说明只在文件是新建的时候写、绝不往已存在的文件里追加，是因为上一版每实例追加一行会被拿 `subprocess` 真跑脚本的用例打穿——一轮测试就往线上文件插了 3 行；现在有专门一条用例钉住“已存在的 crash log 一个字节都不许多写”。
 - **NVML 抖一下不再把温度读数冲掉, 也不再静默**: 温度块原来是无条件
   `dgpu_temp = t` —— `nvml_gpu_temp()` 失败返回 `None` 时，连上一好读数一起
