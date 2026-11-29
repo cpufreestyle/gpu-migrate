@@ -1703,13 +1703,31 @@ _PANEL_STYLE = (
     "#conn{color:#b02a1a;font-size:12px;margin:0 0 6px}"
     "#hidden{color:#666666;font-size:12px;margin:2px 0 0}"
     "#counters{color:#666666;font-size:12px;margin:2px 0 0}"
-    # 窄屏(手机)上表格横向滚动, 不把布局撑破
-    ".tw{overflow-x:auto}"
+    # 窄屏(手机)上表格横向滚动, 不把布局撑破。
+    # margin-top 是筛选框 -> 表格那一处的区块间隙, 与托盘 _BLOCK_GAP
+    # 同数(16 = 行距的一半, §177 定的规矩)。原来这条规则只有 overflow,
+    # 而 #q 是 inline-block、自己不带 margin —— 真浏览器实测筛选框底边
+    # 与表头顶边**间隙 0px**, 输入框直接磨在表头上。托盘同一处是 16px,
+    # 两个面在同一件事上差了一整个区块间隙。
+    # 属主放在表格身上(.tw 声明自己的上边距), 不在 #q 那边写
+    # margin-bottom: 每个间隙只许一个属主(§162), 两边都写会叠成 32px。
+    # 实测两方案都不折叠(#q 是 inline-block, 不参与相邻块级 margin
+    # 折叠), 所以选属主看的是语义: 这是"表格区块"的上边距。
+    ".tw{overflow-x:auto;margin:16px 0 0}"
     # 下面两行的 46 必须等于 _SPARK_H: CSS 高度和 viewBox 不一致时纵向会
     # 跟着缩放, 阈值线的位置就算错了。圆角 8px 与卡片一致。
     ".sparkwrap{position:relative;height:46px;margin:0 0 10px}"
     ".spark{display:block;width:100%;height:46px}"
-    ".sparkempty{color:#5d5d5d;font-size:12px;margin:0 0 10px}"
+    # 空态那行字也要占满 _SPARK_H: 不写 min-height 的话它只有一行
+    # 文字高(实测 16px), 而采到第二个点换成 .sparkwrap 之后是 46px ——
+    # 下方筛选框/表格/提示行**整片跳 30px**。这是实时面板, 启动后必然
+    # 发生一次(第一轮只有一个点, 走空态; 第二轮起有折线), 用户正要点
+    # 筛选框时它从手底下跑掉。托盘那边早就锁死了: spark_box 用
+    # pack_propagate(False) + height=_SPARK_H, 空态也占 46px。
+    # 用 min-height 而不是 height: 文案有两种(正常空态 / "最近 30
+    # 分钟无采样数据"), 窄屏上后者会折成两行, 写死 height 会裁字。
+    f".sparkempty{{color:#5d5d5d;font-size:12px;margin:0 0 10px;"
+    f"min-height:{_SPARK_H}px}}"
     ".spark .thr{stroke:#b02a1a;stroke-width:1;stroke-dasharray:3 3;"
     "vector-effect:non-scaling-stroke}"
     ".spark .line{fill:none;stroke:#0f7b0f;stroke-width:1.5;"

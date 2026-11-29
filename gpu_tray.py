@@ -328,6 +328,215 @@ _PANEL_PAD = 8
 # 位置), 768 高屏幕上 y=55 时底部到 685, 距屏底还有 83px。
 _ROW_H = 32
 
+# 表格列宽。原来是一个裸字典 {"name":180, "pid":55, ... "pref":160},
+# 没有任何守卫, 也没按内容量过 —— 真渲染实测(§189)两处错配:
+#   pref 列默认 160px, 而它唯一可能的文案 PREF_HIGH_TEXT 只有 104px,
+#     多数行还是空字符串(只有设过独显首选项的进程才有字);
+#   dmem/smem 各 75px, 而内容是整数 MiB, 七位数也只要 41px;
+#   name 列拿剩下的, 长进程名(实测 232px)在 1040/900/722/650 四档窗宽下
+#     **全部被裁**。
+# 固定列按"列头与内容上界取大 + 左右留白"算, 省下的 103px 全给 name。
+# 内容上界不是猜的: pid 七位、百分比最宽 "100.0%"、显存七位整数、
+# pref 就是 PREF_HIGH_TEXT 那一句(面板/Web 共用同一份文案)。
+_COL_PAD_X = 12             # 单元格文字离列边界的左右留白合计
+_COL_W_PID = 53
+_COL_W_PCT = 48             # gpu / igpu / dgpu 三列同宽
+_COL_W_MEM = 57             # dmem / smem 两列同宽
+_COL_W_PREF = 116
+# name 列的初始宽度。它是唯一 stretch=True 的列, 窗口一拉宽余量全归它,
+# 所以这个数只在"表格刚好装得下"那一档起作用。
+_COL_W_NAME = 180
+
+# panel_ui.json 里存档的列宽(用户拖过的)必须夹在区间里(§190)。
+# 原来只过滤"正整数", 于是一个 name=5000 就能把列宽合计推到 5427 ——
+# 而表格实占只有 1024, **八列全部推到视口外**(实测 bbox: pid 起 x=5001,
+# 表格实占 1040)。用户看到的是一张空表, 得横着拖很久才找得到数据。
+# 反过来 all=1 会把七列全压成 1px, 内容一个字都看不见。
+# 下限 = 装得下该列的列头与最宽可能内容(见 §189 的样本), 再加 4px 呼吸;
+# 上限 = 表格实占减去其余固定列的下限合计, 保证**每一列都还看得见**。
+_COL_W_MIN_PAD = 4          # 存档列宽的下限余量
+
+
+def _col_width_limits():
+    """存档列宽的 (下限, 上限) 表, 按**当前字体**现算。
+
+    下限不是写死的像素: 列头是中文("核显%"), 宽度随字体而变 —— §187 的
+    教训(回退字族下写死的数字全都不准)在列宽这一维同样成立。
+
+    上下限的取法:
+
+    - 下限 = max(列头, 该列最宽可能内容) + _COL_W_MIN_PAD。
+      样本与 §189 同款(pid 七位 / "100.0%" / 七位整数 / PREF_HIGH_TEXT)。
+    - 固定列(除 name 外)的上限 = 下限 + _COL_W_DRAG_QUOTA。它们的内容宽度
+      恒定, 再宽只是空白; 但也不该把用户的拖动整个作废, 所以留一份配额。
+    - name 的上限 = 表格实占减去其余固定列的下限, 再加上所有配额 ——
+      它是唯一没有上界的列(进程名可以很长), 富余本来就该归它。
+
+    总量因此恒不超过表格实占, **每一列都还看得见**(§190)。
+    """
+    import tkinter.font as tkfont
+    try:
+        font = tkfont.Font(font=_FONT_UI)
+    except Exception:
+        return {}, {}
+    sample = {"pid": "1234567", "gpu": "100.0%", "igpu": "100.0%",
+              "dgpu": "100.0%", "dmem": "1048576", "smem": "1048576",
+              "pref": PREF_HIGH_TEXT}
+    lo = {}
+    for cid, text in sample.items():
+        need = max(font.measure(_COL_LABELS[cid]), font.measure(text))
+        lo[cid] = need + _COL_W_MIN_PAD
+    # name 的下限: 至少装得下"进程"这个列头(名字长度无上限)
+    lo["name"] = font.measure(_COL_LABELS["name"]) + _COL_W_MIN_PAD
+    hi = {c: lo[c] + _COL_W_DRAG_QUOTA for c in sample}
+    # 表格实占按默认窗宽算(1040 - 2*_PANEL_PAD - 4)
+    tree_w = 1040 - 2 * _PANEL_PAD - 4
+    others_lo = sum(v for c, v in lo.items() if c != "name")
+    hi["name"] = max(lo["name"],
+                     tree_w - others_lo + len(sample) * _COL_W_DRAG_QUOTA)
+    return lo, hi
+
+
+def _fit_name_column(tree, cols, want=None):
+    """把 name 列撑到「表格实占减去其余列」或「用户存的那个数」(取小)。
+
+    §189 的原意是「余量全归进程名」: name 是唯一没有上界的列(进程名可以
+    很长), 富余本来就该归它。但那要 name 跟着窗口宽窄变 —— 于是所有列都
+    `stretch=False`(§190: stretch 列的 width 会被容器改写, 用户的拖动就
+    永远不生效), 宽度就变成建窗那一刻定死的数。
+
+    **只定死的后果实测很严重**: 面板按默认 1040 打开, 用户把窗口拖到
+    650 宽 —— name 仍是 593, 七列全被推出视口(pid/gpu/igpu/dgpu/dmem/
+    smem/pref 的 bbox 右缘都超过表格实占 634), 用户只看得见进程名,
+    PID / GPU% / 内存全部消失。
+
+    所以这段要能在**窗口尺寸变化时**重跑, 不只是建窗时算一次。
+    `want` 是用户存的 name 宽度(None = 没有存档, 填满可用空间)。
+
+    返回实际设上的宽度, 便于调用方判断有没有变。
+    """
+    try:
+        tree_w = int(tree.winfo_width())
+    except Exception:
+        return 0
+    if tree_w <= 1:
+        return 0
+    lo, _hi = _col_width_limits()
+    floor = lo.get("name", 28) if lo else 28
+    try:
+        fixed = {c: int(tree.column(c, "width"))
+                 for c in cols if c != "name"}
+    except Exception:
+        return 0
+    total_fixed = sum(fixed.values())
+    # 其余七列先守恒: 存档可能把它们拖到装不下(§190 夹过一次, 但那按
+    # 默认窗宽算的 —— 这个窗可能只有 650 宽)。
+    #
+    # 给 name 先留出它的下限(floor: 至少装得下"进程"这个列头), 剩下的
+    # 预算 tree_w - 4 - floor 由七列分。七列超出自己下限的那部分按比例
+    # **重新分配**预算, 而不是从现值里减 —— 减法遇到整除会剩下零头,
+    # 总量就仍然超预算(实测 all=5000 在 650 宽下 658 > 630)。
+    budget = tree_w - 4 - floor
+    if lo and total_fixed > budget:
+        lo_sum = sum(lo.get(c, 1) for c in fixed)
+        slack = {c: max(0, fixed[c] - lo.get(c, 1)) for c in fixed}
+        tot = sum(slack.values())
+        room = budget - lo_sum
+        if tot > 0 and room > 0:
+            for c in fixed:
+                new_w = lo.get(c, 1) + slack[c] * room // tot
+                try:
+                    tree.column(c, width=new_w)
+                except Exception:
+                    pass
+        try:
+            fixed = {c: int(tree.column(c, "width"))
+                     for c in cols if c != "name"}
+        except Exception:
+            return 0
+        total_fixed = sum(fixed.values())
+    avail = tree_w - 4 - total_fixed
+    try:
+        width = avail if want is None else min(int(want), avail)
+    except Exception:
+        width = avail
+    # name 的下限是"列头看得见", 但窗口真窄到那份都放不下时, 就拿
+    # avail —— 宁可列头窄一点, 也不让总量超出表格实占。
+    width = max(width, min(floor, avail))
+    try:
+        cur = int(tree.column("name", "width"))
+    except Exception:
+        return 0
+    if cur != width:
+        try:
+            tree.column("name", width=width)
+        except Exception:
+            return 0
+    return width
+
+
+def _resolve_col_widths(widths, tree_w, defaults=None):
+    """存档列宽 -> 一组**总量不超过 tree_w**的列宽。
+
+    三步:
+    1. 每列夹在自己的区间里(缺档的按下限, 下限就是它的内容需求)。
+    2. 总量超了先砍 name —— 它的富余最多, 而且 name 短一点只是名字被
+       截短, 不影响别的列可读性。
+    3. 还超就按各自"超出下限的量"比例削其余列, 但不许削到下限以下。
+
+    §190 的实测: 存档 name=5000 时列宽合计 5427 而表格实占 1024,
+    **八列全部推到视口外**(pid 起 x=5001)—— 用户看到一张空表。
+    """
+    lo, hi = _col_width_limits()
+    if not lo:
+        return {}
+    # **只处理有存档的列**: 没存档的列交给 defaults(§189 那套按内容量
+    # 算出来的宽度)。早先一版把没存档的列也填成下限, 结果 defaults
+    # 整个失效 —— 没有存档时 name 拿到的是下限 28 而不是 593。
+    known = {c: int(v) for c, v in widths.items() if c in lo}
+    if not known:
+        return {}
+    # 先按各自区间夹一遍
+    w = {c: min(max(v, lo[c]), hi[c]) for c, v in known.items()}
+    # 没存档的列按 defaults 算(调用方把 defaults 传进来当 base),
+    # 否则"总量"的分母不对 —— 少算了七列的宽度, 就会放行一个其实
+    # 装不下的组合。
+    base = dict(defaults)
+    base.update(w)
+    total = sum(base.values())
+    if total <= tree_w:
+        return w
+    over = total - tree_w
+    # 先砍 name: 它的富余最多, 而且名字短一点只是名字被截短,
+    # 不影响别的列可读性。
+    name_now = base.get("name", lo["name"])
+    cut = min(over, name_now - lo["name"])
+    base["name"] = name_now - cut
+    over -= cut
+    if over > 0:
+        slack = {c: base[c] - lo[c] for c in base
+                 if c != "name" and c in lo}
+        tot = sum(slack.values())
+        if tot > 0:
+            for cid in slack:
+                base[cid] = max(lo[cid],
+                                base[cid]
+                                - int(over * slack[cid] / tot))
+    return {c: base[c] for c in known}
+
+
+# 每列固定列允许拖出自己下限的配额: 用户拖宽固定列只能换来空白, 但
+# 也不该把拖动整个作废, 所以留一份空间; 富余不够时按比例削回去。
+_COL_W_DRAG_QUOTA = 40
+
+# 默认列宽表(§189)。放模块级是因为读档处也要用: 校验存档列宽时,
+# "总量守恒"的分母必须包含**没有存档的那些列**的默认值, 否则少算
+# 七列宽度, 会放行一个其实装不下的组合。
+_DEFAULT_COL_WIDTHS = {"name": _COL_W_NAME, "pid": _COL_W_PID,
+                        "gpu": _COL_W_PCT, "igpu": _COL_W_PCT,
+                        "dgpu": _COL_W_PCT, "dmem": _COL_W_MEM,
+                        "smem": _COL_W_MEM, "pref": _COL_W_PREF}
+
 # 设置窗/详情窗里 grid 每一行的目标行距, 也是全程序那一把尺:
 # 主面板表格行高 _ROW_H、这两个窗的每一行, 都是这个数。
 #
@@ -379,8 +588,9 @@ _FORM_ROW_PITCH = 32
 #
 # 它必须由 rowconfigure(minsize=) 显式声明: 空 grid 行不产间距, 跳过
 # 几行当间隙是行不通的(见 _settings_build 里那段长注释)。
-# 改这个数会同时改动设置窗的纵向预算(460x536 的余量): 内容每涨 2px
-# 窗高就得涨 2px, 而保存键从 28px 开始掉的那条线在 gap=20。
+# 改这个数会同时改动设置窗的纵向预算: 内容每涨 2px, _SETTINGS_MIN_H
+# 就得跟着涨 2px(窗高按内容现算, 但保底那个数是写死的账面), 而保存键
+# 从 28px 开始掉的那条线在 gap=20。
 _FORM_BLOCK_GAP = 16
 
 # 设置窗与详情窗的外层内边距: 左右 _DIALOG_PAD_X, 上下 _DIALOG_PAD_Y。
@@ -392,8 +602,9 @@ _FORM_BLOCK_GAP = 16
 # wraplength 那段账), 收 2px 正好多给它 4px 内容宽。
 # 它比 _PANEL_PAD(主面板 8)宽是故意的: 对话框比监控面板更该透口气, 而
 # 主面板那边要对齐的是表格 8 列的左右边, 是另一件事。
-# 改这个数必须是有意识的决定: 它同时进两个窗的高度账(设置窗 460x536 的
-# 余量、详情窗 _DETAIL_MIN_H 的 budget)和详情窗右列的折行宽度账。
+# 改这个数必须是有意识的决定: 它同时进两个窗的高度账(设置窗
+# _SETTINGS_MIN_H、详情窗 _DETAIL_MIN_H 都是按它算出来的账面高度,
+# 改了它这两个保底数必须跟着重算)和详情窗右列的折行宽度账。
 _DIALOG_PAD_X = 12
 _DIALOG_PAD_Y = 8
 
@@ -715,13 +926,23 @@ _TIP_EDGE_GAP = 8           # 弹泡离屏幕右缘的最小间隙
 _DETAIL_WRAP_PX = 345        # 详情窗右列折行宽度, 见 _detail_build 注释
 # 详情窗窗高下限: 8 行的常规形态。gone 分支多插一行, 窗高改成按内容
 # 现算(见 _detail_build 收尾), 这个数只是"常规形态别比现在更矮"。
+# 取 316 而不是 320: 316 就是常规形态的账面高度(8x32 + pady 8x2 +
+# 按钮行 8x2 + 28)。写 320 的话多出的 4px 没有去处 —— 表单框不
+# expand, 松弛沉到按钮行下方, 下边距变成 12 而上边距是 8。与设置窗
+# 那 20px 是同一处毛病, 只是小一号(§184 一起修)。
 # 详情窗按钮行上下的留白。必须等于 _DIALOG_PAD_Y(§169): 「表单内容底 ->
 # 按钮行顶」这段视觉间隙, 设置窗那边就是 _DIALOG_PAD_Yx2(两个表单框
 # 都不 expand, 窗高保底的松弛改落按钮下方, 见两处 pack 的注释), 这里
 # 写 6 就比设置窗窄 2px, 两个对话框来回切换时看得见。顺带把上下边距
 # 修成 8/8 对称(原来是上 8 下 6)。
 _DETAIL_BTN_PAD_Y = 8       # 详情窗按钮行上下的留白
-_DETAIL_MIN_H = 320
+_DETAIL_MIN_H = 316
+# 设置窗窗高下限, 与 _DETAIL_MIN_H 同一套语义: 常规形态的账面高度,
+# 真实窗高按内容现算(见 _settings_build 收尾)。原来这里没有常量,
+# geometry 直接写死 "460x536" —— 而内容是 516, 多出来的 20px 全落在
+# 保存键下方: 上边距 _DIALOG_PAD_Y=8、下边距 28, 同一个窗上下差
+# 20px。详情窗那边早就改成按内容现算(§169), 设置窗没跟上。
+_SETTINGS_MIN_H = 516
 
 
 def _bind_tip(widget, text):
@@ -1070,6 +1291,15 @@ def _load_ui_state():
         ui["widths"] = {c: w for c, w in widths.items()
                         if isinstance(w, int) and not isinstance(w, bool)
                         and w > 0}
+        # 还要夹住区间(§190): 正整数里 5000 与 1 都是"合法"的, 但前者
+        # 把其余七列全推出视口, 后者把内容压成一个像素。越界的那些
+        # 退回默认, 而不是整个存档丢掉 —— 丢掉会连用户拖得合理的
+        # 那些列一起丢。
+        # 夹住区间并守总量(§190)。存档的列宽是用户拖出来的, 但人也能
+        # 手改这文件 —— 一个 name=5000 就能把八列全推出视口。
+        ui["widths"] = _resolve_col_widths(
+            ui["widths"], 1040 - 2 * _PANEL_PAD - 4,
+            _DEFAULT_COL_WIDTHS)
     else:
         ui["widths"] = {}
     sort = ui.get("sort")
@@ -1149,6 +1379,17 @@ _HEAD_PAD_Y = 5
 # 账面 640 -> 676, 这个数跟着 644 -> 680。
 _PANEL_MIN_H = 680
 
+# 窗口高度的上限保留量: 任务栏 + 余量。_PANEL_MIN_H 管"太矮挤爆内容",
+# 这个数管"太高底部搬出屏幕" —— 同一处毛病的两个方向。本机实测
+# SPI_GETWORKAREA: 屏 1707x960, 工作区 1707x912, 任务栏 48px(133% DPI
+# 下也是 48), 取 80 = 48 + 32 余量, 深色/亮色、左右停靠的任务栏都不止
+# 48 时也罩得住。没有这道上限时: 用户在小屏上把窗口拉高过一次,
+# panel_ui.json 就存下一个比屏幕还高的 geometry(现网实例存的是
+# 1636x1050, 屏只有 1707x960), 之后每次开面板, 趋势图和底部两行状态
+# 整块在屏幕外 —— 和矮窗口被 pack 压扁是用户看得见的同一种"面板少了
+# 一半", 只是一个向上一个向下。
+_PANEL_TASKBAR_RESERVE = 80
+
 
 def _onscreen_geometry(text, screen_w, screen_h,
                        default="1040x%d" % _PANEL_MIN_H):
@@ -1174,6 +1415,23 @@ def _onscreen_geometry(text, screen_w, screen_h,
     # 保底高度: 矮窗口提到 _PANEL_MIN_H, 位置不动(用户摆的地方算数)
     if h < _PANEL_MIN_H:
         h = _PANEL_MIN_H
+    # 高度上限: 比"屏幕减任务栏保留"还高就收。用户拉高窗口是为了多看
+    # 几行表格, 不是为了让趋势图和状态行搬出屏幕。屏幕比保底高度还矮的
+    # 极端情况(_PANEL_MIN_H 已经赢了这个上限)不收: 内容被挤掉比底部
+    # 压任务栏严重, 保底高度永远优先。
+    ceiling = screen_h - _PANEL_TASKBAR_RESERVE
+    if ceiling > _PANEL_MIN_H and h > ceiling:
+        h = ceiling
+    # 宽度上限: 宽过虚拟屏就收到虚拟屏。右边没有任务栏这回事, 不用留。
+    if w > screen_w:
+        w = screen_w
+    # 位置跟着收: 只收高度不收位置, y 贴着屏幕底时底部照样溢出(现网
+    # 实例正是 y=271 + 收完的高度仍然越过屏幕底)。屏幕装不下整个窗口时
+    # 保留 y >= 0 —— 窗口顶部不许被顶出屏幕, 那比底部压任务栏更糟。
+    if y + h > ceiling:
+        y = max(0, min(y, ceiling - h))
+    if x + w > screen_w:
+        x = max(0, screen_w - w)
     return "%dx%d%+d%+d" % (w, h, x, y)
 
 
@@ -1211,6 +1469,27 @@ def _make_icon_image(pct):
     return img
 
 
+# 托盘采样率菜单的预设(秒)。反编译 AIDA64 Engineer 5.20 的二进制见闻: 它的
+# 实时监测窗(PStatesMonitor / CPUClockMonitor)各有一条 Poll Rate 菜单,
+# 100/200/300/400/500 msec 五档随点随换 —— 常驻监控程序把"采样多快"当成
+# 用户当场能拧的旋钮, 而不是写进配置文件就钉死。我们这边 interval_seconds
+# 虽然能热重载(cmd_monitor 每轮查 mtime), 但改它要手开 config.json, 用户
+# 想"这会儿看细一点"没有路。预设全部落在 _NUMBER_RULES 的合法区间
+# (0.5 ~ _INTERVAL_MAX=60)内, 不需要另设一套校验。
+_POLL_RATES = (1, 2, 5, 10)
+
+
+def _rate_label_text(secs):
+    """采样率菜单项的文案; 读到的值不是数(手改坏的 config)时给"默认"。"""
+    try:
+        v = float(secs)
+    except (TypeError, ValueError):
+        return "默认"
+    if v == int(v):
+        return "%d 秒" % int(v)
+    return "%g 秒" % v
+
+
 class TrayApp:
     def __init__(self, config_path):
         self.config_path = config_path
@@ -1244,23 +1523,51 @@ class TrayApp:
             "GPUMigrate",
             icon=_make_icon_image(0),
             title="GPU 监控 (启动中...)",
-            menu=pystray.Menu(
-                pystray.MenuItem("打开实时面板", self._on_open_panel,
-                                 default=True),
-                pystray.MenuItem(
-                    lambda item: pause_button_text(self.paused),
-                    self._on_toggle_pause),
-                pystray.Menu.SEPARATOR,
-                pystray.MenuItem(lambda item: "模式: " + self._mode_text(),
-                                 None, enabled=False),
-                pystray.MenuItem("性能模式 (阈值10%)", self._on_mode_perf),
-                pystray.MenuItem("智能模式 (恢复配置)", self._on_mode_smart),
-                pystray.MenuItem("省电模式 (阈值40%+自动切回)",
-                                 self._on_mode_saver),
-                pystray.Menu.SEPARATOR,
-                pystray.MenuItem("打开设置", self._on_open_settings),
-                pystray.MenuItem("退出", self._on_quit),
-            ))
+            menu=self._build_menu())
+
+    def _build_menu(self):
+        """托盘菜单。抽成方法是为了能单测: 菜单项的动态文案/选中态都是
+        callable, 要是非得建一棵真的 pystray.Icon 才能验, 验的就是托盘而
+        不是菜单了(和 _panel_build / _settings_build 同一个取舍)。
+
+        采样率那一区(头一行 + 每个预设一项)见 _POLL_RATES: AIDA64 的
+        Poll Rate 菜单随点随换, 我们这边写 config.json 让监控线程热重载。
+        """
+        # pystray 的 _assert_action 数 action 的位置参数: 带默认值的
+        # lambda(icon, item, s=secs)是 3 个, 当场 ValueError。所以每项用
+        # 闭包工厂造, 动作与选中态各拿各的 secs。
+        def rate_item(secs):
+            def act(icon=None, item=None):
+                self._apply_rate(secs)
+
+            return pystray.MenuItem(
+                lambda item: _rate_label_text(secs),
+                act,
+                radio=True,
+                checked=lambda item: self._rate_is(secs))
+
+        rate_items = [rate_item(secs) for secs in _POLL_RATES]
+        return pystray.Menu(
+            pystray.MenuItem("打开实时面板", self._on_open_panel,
+                             default=True),
+            pystray.MenuItem(
+                lambda item: pause_button_text(self.paused),
+                self._on_toggle_pause),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(lambda item: "模式: " + self._mode_text(),
+                             None, enabled=False),
+            pystray.MenuItem("性能模式 (阈值10%)", self._on_mode_perf),
+            pystray.MenuItem("智能模式 (恢复配置)", self._on_mode_smart),
+            pystray.MenuItem("省电模式 (阈值40%+自动切回)",
+                             self._on_mode_saver),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(lambda item: "采样率: " + self._rate_text(),
+                             None, enabled=False),
+            *rate_items,
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("打开设置", self._on_open_settings),
+            pystray.MenuItem("退出", self._on_quit),
+        )
 
     # ---- 托盘菜单回调 ----
 
@@ -1323,6 +1630,34 @@ class TrayApp:
 
     def _on_mode_saver(self, icon=None, item=None):
         self._apply_mode("saver", 40, True)
+
+    # ---- 采样率切换 (写 config.json, 热重载生效; AIDA64 Poll Rate 启示) ----
+
+    def _rate_text(self):
+        """菜单头一行: 当前采样率。和 _mode_text 一个道理 —— 直接读
+        config.json, 那是用户唯一能改的地方, 也是监控线程热重载的源。"""
+        return _rate_label_text(
+            (read_json_dict(self.config_path) or {}).get("interval_seconds"))
+
+    def _rate_is(self, secs):
+        """这个预设是不是当前生效的那个(菜单上的单选点)。"""
+        cur = (read_json_dict(self.config_path) or {}).get("interval_seconds")
+        try:
+            return float(cur) == float(secs)
+        except (TypeError, ValueError):
+            return False
+
+    def _apply_rate(self, secs):
+        """切采样率: 写 config.json, 监控线程下一轮热重载(cmd_monitor 的
+        mtime 检查)。和 _apply_mode 共用一套读写规矩: 半截 JSON 不许覆盖,
+        写不进要留痕 —— 菜单点完没反应是最难查的一种坏。
+        """
+        cfg = read_json_dict(self.config_path)
+        if cfg is None:          # 半截 JSON: 覆盖写会把用户剩余设置冲掉
+            return
+        cfg["interval_seconds"] = secs
+        if not write_json_dict(self.config_path, cfg):
+            _dbg(f"采样率切换写入失败: {self.config_path}")
 
     # ---- 设置窗口 ----
 
@@ -1392,34 +1727,37 @@ class TrayApp:
             #   + 2 处区块间隙 x _FORM_BLOCK_GAP
             #   = 192 + 128 + 104 + 32 = 456
             # 加 grid 的 pady _DIALOG_PAD_Yx2 与保存键 28 +
-            # pady _DIALOG_PAD_Yx2 = 516, 所以 536 留得出余量。
-            # 那 20px 余量落在保存键下方(表单框不 expand, 见下面 pack
-            # 那段), 不是按钮上方的一个洞。
+            # pady _DIALOG_PAD_Yx2 = 516, 这就是 _SETTINGS_MIN_H。
+            # 窗高不再写死比它大一截: 多的那些像素没有去处, 表单框
+            # 不 expand(见下面 pack 那段), 于是全部沉到保存键下方,
+            # 把下边距撑成上边距的两三倍。收尾按 reqheight 现算。
             # 460 那个老尺寸装不下: expand 的
             # grid 一超预算, pack 就把后声明的保存键压成 1px 高 ——
             # 与主面板 470 那个坑同款。实测:
             #     420 -> 按钮 1px   460 -> 30px 满血(行距 25px)
             #     520 -> 按钮 28px 满血, 行距 32px 与主面板 32px 同密度
             # §176 把区块间隙从 4 提到 16(为什么见 _FORM_BLOCK_GAP 那段
-            # 注释), 内容跟着长 24px。520 这时也还满血, 但保存键离窗底
-            # 只剩 4px, 而内容上边距是 _DIALOG_PAD_Y=8 —— 上下不对称,
-            # 键像贴在窗边上。实测:
-            #     520 -> 按钮 28px 满血, 键下方 4px
-            #     536 -> 按钮 28px 满血, 键下方 20px
+            # 注释), 内容跟着长 24px, 窗高当时从 520 提到 536 兜住。
+            # 那一版注释写着"键下方 20px", 实测是 28px —— 它把
+            # "窗高减内容"(20)当成了"键到窗底"(20 + _DIALOG_PAD_Y),
+            # 漏了保存键自己那份下 pady。两个数都不对: 上边距 8、
+            # 下边距 28。现在窗高按内容现算, 上下都是 _DIALOG_PAD_Y。
             # SettingsWindowFitsItsOwnFrame 替身按同一套参数重建,
             # 保存键不满血就当场红。
-            root.geometry("460x536")
+            root.geometry("460x%d" % _SETTINGS_MIN_H)
             root.attributes("-topmost", True)
             cfg = load_config(self.config_path)
             rows = []
             grid = tk.Frame(root)
-            # 不写 expand(§169): expand 的 grid 会吞掉窗高保底的松弛(536 比
-            # 内容多 20px), 而 grid 的行没有 weight, 松弛全落在表单框
-            # 底部 —— 正好落在「最后一行 -> 保存键」那一段里, 实测把
-            # 视觉间隙撑到 44px(= 28 松弛 + _DIALOG_PAD_Yx2)。去掉之后
-            # 松弛改落保存键下方的窗底余量, 间隙回到 16px, 与详情窗同
-            # 一把尺。fill="both" 照样撑满宽度(Tk 的 fill 不依赖
-            # expand), 输入框一个像素都不动。
+            # 不写 expand(§169): expand 的 grid 会吞掉窗高保底的松弛,
+            # 而 grid 的行没有 weight, 松弛全落在表单框底部 —— 正好落
+            # 在「最后一行 -> 保存键」那一段里, 536 那一版实测把视觉间
+            # 隙撑到 44px(= 28 松弛 + _DIALOG_PAD_Yx2)。去掉之后间隙
+            # 回到 16px, 与详情窗同一把尺。fill="both" 照样撑满宽度
+            # (Tk 的 fill 不依赖 expand), 输入框一个像素都不动。
+            # §184 又把窗高本身改成按内容现算: 不 expand 只是把松弛从
+            # 「按钮上方」挪到「按钮下方」, 并没有消掉它 —— 上 8 下 28
+            # 的不对称正是那么来的。两件事都要做。
             grid.pack(fill="both",
                       padx=_DIALOG_PAD_X, pady=_DIALOG_PAD_Y)
 
@@ -1595,6 +1933,13 @@ class TrayApp:
                 if not write_json_dict(self.config_path, cfg2):
                     root.title("保存失败: 配置文件不可写")
                     return
+                # 采样率子菜单的选中点现取 config.json: 设置窗刚改了这个
+                # 值, 托盘菜单不重建的话勾号还停在旧率上(pystray 的菜单是
+                # 右键时才建的, 动态值变了要主动 update_menu)。
+                try:
+                    self.icon.update_menu()
+                except Exception:
+                    pass
                 # 有格子没吃进输入就得说出来: 只说"已保存"等于宣称
                 # 那些值生效了, 而它们还是旧值。窗口会自己关掉,
                 # 不说一声用户连哪一格白填了都不知道。
@@ -1636,6 +1981,30 @@ class TrayApp:
             saver.configure(bg=_ACCENT, fg=_SAVE_FG,
                             activebackground=_PALETTE["accent_press"],
                             activeforeground=_SAVE_FG)
+            # 窗高按内容现算, 与 _detail_build 收尾同一套。写死一个
+            # 比内容大的数, 多出来的像素不会均分到上下两边: 表单框
+            # 不 expand, pack 把松弛全留给最后声明的那个控件下方,
+            # 于是下边距 = _DIALOG_PAD_Y + 松弛, 上边距还是
+            # _DIALOG_PAD_Y。536 那一版实测上 8 下 28。
+            # **两个方向都要跟**: §184 第一版只做了"内容比保底大就涨",
+            # 内容比保底小时把窗高顶回 _SETTINGS_MIN_H —— 那等于把
+            # 保底当成硬地板, 松弛照样沉到保存键下方。实测回退字族下
+            # (Segoe UI 9 是 _rebuild_fonts 的第二候选, Win10 没有
+            # Variable 字体时必走它)内容 498 < 保底 516, 上 8 下 26;
+            # Tahoma 9 上 8 下 23; MS Sans Serif 9 上 8 下 37。
+            # 保底常量只是**初始** geometry 与账面参照, 不是下限:
+            # reqheight 已经把控件自己的请求算进去了, 按它设窗高
+            # 不会压平任何东西(压平只发生在窗高 < 内容时)。
+            # 循环到量稳(最多三遍): 第一遍 update_idletasks 之后 Tk
+            # 才把名单 Text 的折行算完, reqheight 可能当场长一截。
+            need = -1
+            for _ in range(3):
+                root.update_idletasks()
+                got = int(root.winfo_reqheight())
+                root.geometry("460x%d" % got)
+                if got == need:
+                    break
+                need = got
         except Exception:
             if counted:
                 self._ui_windows -= 1
@@ -2044,8 +2413,7 @@ class TrayApp:
 
             cols = tuple(_COL_LABELS)
             widths = dict(ui.get("widths", {}))
-            defaults = {"name": 180, "pid": 55, "gpu": 55, "igpu": 55,
-                        "dgpu": 55, "dmem": 75, "smem": 75, "pref": 160}
+            defaults = dict(_DEFAULT_COL_WIDTHS)
             # 顶部汇总条: 口径与 Web 面板共用一份 (panel_summary)
             cards = tk.Frame(root, bg=_BG)
             cards.pack(fill="x", padx=_PANEL_PAD,
@@ -2175,8 +2543,19 @@ class TrayApp:
                     command=lambda c=cid: (self._toggle_sort(c),
                                            _sort_btn_label(),
                                            refresh()))
+                # **所有列都不 stretch**, 余量由收尾按表格实占现算。
+                # §189 原来让 name 独占 stretch(True), 那时余量归它是
+                # 对的办法; 但 §190 发现 stretch 列的 width 会被容器
+                # **改写**(实测: 请求 200 -> 实占 748), 于是用户拖动
+                # 存下来的 name 宽度**从来没生效过** —— 存了, 记了,
+                # 下次开面板就被容器改回去。
+                # 现在 width 全部按请求值固定, 收尾再把 name 撑到
+                # "表格实占减去其余列"或者"用户存的那个数"(取小)。
+                # name 左对齐: 进程名是文字, 居中会让长短名字的首字母
+                # 参差不齐, 扫一列名字时眼睛要来回跳。
                 tree.column(cid, width=widths.get(cid, defaults[cid]),
-                            anchor="center")
+                            anchor="w" if cid == "name" else "center",
+                            stretch=False)
                 _bind_tree_tip(tree, cid, _HDR_TIPS.get(cid, ""))
             for cls, color in _HEAT_COLOR.items():
                 if cls:
@@ -2239,8 +2618,25 @@ class TrayApp:
             # 把这类数摆在台面上 —— 只报"刷新: 1 秒"的话, 监控是不是真在
             # 干活只能靠猜, 而"0 轮"和"3000 轮 0 命中"是两个完全不同的状态。
             # 两行各 22px(字号 9 的 linespace 是 16, 上下留 3px)+ 行间 2px
-            # + 底部 6px: 合计 52px, 这就是底部状态区的保底高度。
-            bottom = tk.Frame(root, bg=_BG, height=_STATUS_H)
+            # + 底部 6px: 合计 52px —— 这是**默认缩放**下的账面。
+            # tk scaling 一变 Label 的请求高就跟着变(§188 实测:
+            # 150% 25px / 175% 27px / 200% 30px / 250% 36px), 框锁死
+            # 52 的话里面那两行照样被裁 —— 窗高够了也没用, 这是第二层。
+            # 所以按当前字体真量一遍, 与账面取大: 低 DPI 下仍是 52
+            # (账面比实测宽裕), 高 DPI 下跟着长。
+            # 探针用 pack 而不是 _ctl_h: 后者内部是 w.grid(), 而面板
+            # 这个 root 已经在用 pack —— 同一个容器混用两种几何管理器
+            # 会 TclError("pack is already managing its content"),
+            # 整个面板建不出来。量完就 destroy, 不留痕。
+            _probe = tk.Label(root, text="x", anchor="w", fg=_MUTED,
+                              font=_FONT_UI)
+            _probe.pack()
+            root.update_idletasks()
+            _status_need = (2 * int(_probe.winfo_reqheight())
+                            + _STATUS_LINE_GAP + _STATUS_BOTTOM_PAD)
+            _probe.destroy()
+            bottom = tk.Frame(root, bg=_BG,
+                              height=max(_STATUS_H, _status_need))
             bottom.pack_propagate(False)
             # 底部状态区不带外层内边距: 它里面的两行 Label 各自有
             # padx=_PANEL_PAD, 外层再来一次就成了 16px, 会比其他区块
@@ -2416,6 +2812,47 @@ class TrayApp:
                 root.destroy()
 
             root.protocol("WM_DELETE_WINDOW", on_close)
+            # 保底高度按**当前 DPI** 现算一遍(§188)。_PANEL_MIN_H=680
+            # 是默认缩放下的账面, 而 tk scaling 一变各块的请求高就跟着
+            # 变: 实测 scaling 1.75(175% 缩放, Win 笔记本常见档)状态区
+            # 被 pack 压到 49/52, 第二行"会话累计"只剩 19px; 2.0 时
+            # 42/52, 那行剩 12px; 2.5 时 28/52, 那行剩 **1px** ——
+            # 与 §14391ee 记的 630 那一档同一个症状, 只是触发条件从
+            # "保底数字写小了"换成"缩放放大了内容"。
+            # 只涨不收: 面板可以拖大, 用户摆的尺寸算数(与两个对话框
+            # 不同 —— 那两个不可拖, 窗高就该等于内容)。也不越过
+            # §182 那道屏幕上界: 宁可少几行表格, 不把底部搬出屏幕。
+            # name 列的宽度: 取「表格实占减去其余列」与「用户存的那个数」
+            # 的小者, 两者都没有就填满可用空间。stretch=False 之后
+            # width 就是实占宽度, 所以这里算完就是最终布局。
+            # 必须在 update_idletasks 之后算 —— 表格实占那会儿才知道。
+            try:
+                root.update_idletasks()
+            except Exception:
+                pass
+            _fit_name_column(tree, cols, widths.get("name"))
+            # 窗口尺寸变了要重算 name 列(§191): stretch=False 之后列宽
+            # 是定死的, 不重算的话用户把窗口拖窄, 七列会被推出视口。
+            def _on_tree_resize(_event=None):
+                _fit_name_column(tree, cols, widths.get("name"))
+            tree.bind("<Configure>", _on_tree_resize, add=True)
+            # 循环到量稳(最多三遍): Treeview 的行高与折行要等
+            # update_idletasks 之后才算得准。
+            need = -1
+            for _ in range(3):
+                root.update_idletasks()
+                got = int(root.winfo_reqheight())
+                cur = _parse_geometry(root.geometry())
+                if cur and got > cur[1]:
+                    _w, _h, _x, _y = cur
+                    _ceil = _sh - _PANEL_TASKBAR_RESERVE
+                    _new = min(got, max(_ceil, _PANEL_MIN_H))
+                    if _new > _h:
+                        root.geometry("%dx%d%+d%+d"
+                                      % (_w, _new, _x, max(0, _y)))
+                if got == need:
+                    break
+                need = got
             refresh()
         except Exception:
             if counted:
@@ -2729,8 +3166,14 @@ class TrayApp:
             # 一行, 折行的"注意"还占两行, 9 行实测 reqheight 364 ——
             # 写死 320 的话 pack 从后声明的按钮行身上扣, 三个按钮实测
             # 被压成 1px(与 §154 主面板 470、§157 设置窗 460 同一个
-            # 坑: 保底尺寸的账对不上真实请求)。常规形态 316 < 320,
-            # 一个像素都不涨。
+            # 坑: 保底尺寸的账对不上真实请求)。
+            #
+            # **两个方向都要跟**(§187): 原来只在 got > 保底时才设,
+            # 内容比保底小时窗高停在初始值上, 松弛沉到按钮行下方 ——
+            # 回退字族下实测 Segoe UI 9 内容 306 < 保底 316, 上 8 下 18;
+            # Tahoma 9 上 8 下 11; MS Sans Serif 9 上 8 下 21。保底常量
+            # 只是初始 geometry 与账面参照, 不是下限: reqheight 已经
+            # 把控件自己的请求算进去了, 按它设不会压平任何东西。
             #
             # 必须循环到量稳为止(最多三遍): 第一遍 update_idletasks
             # 之后 Tk 才把折行那一行算完, reqheight 当场长一截
@@ -2740,8 +3183,7 @@ class TrayApp:
             for _ in range(3):
                 root.update_idletasks()
                 got = int(root.winfo_reqheight())
-                if got > _DETAIL_MIN_H:
-                    root.geometry("520x%d" % got)
+                root.geometry("520x%d" % got)
                 if got == need:
                     break
                 need = got

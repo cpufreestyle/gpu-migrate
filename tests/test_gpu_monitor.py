@@ -3455,8 +3455,18 @@ class SettingsWindowFitsItsOwnFrame(unittest.TestCase):
         """
         import gpu_tray as gt
         body = inspect.getsource(gt.TrayApp._settings_build)
-        geom = re.search(r'root\.geometry\("(\d+x\d+)"\)', body)
-        self.assertIsNotNone(geom, "设置窗没写 geometry, 量不了")
+        # §184: geometry 从字面量 "460x536" 改成 "460x%d" %
+        # _SETTINGS_MIN_H(窗高按内容现算, 保底那个数才是账面上的),
+        # 所以这里抠常量而不是抠字符串里的数字 —— 与这个 helper
+        # 自己的原则一致: 参数从模块抓, 不在测试里写死。
+        self.assertTrue(hasattr(gt, "_SETTINGS_MIN_H"),
+                        "设置窗窗高保底没有命名常量了?")
+        self.assertIn('root.geometry("460x%d" % _SETTINGS_MIN_H)',
+                      body,
+                      "设置窗的初始 geometry 又写死成字面量了: "
+                      "它必须来自 _SETTINGS_MIN_H, 否则保底与账面"
+                      "会各说一套")
+        geom = "460x%d" % gt._SETTINGS_MIN_H
         # 右括号不能要: Text 现在长这样 tk.Text(grid, width=30,
         # height=3, font=_FONT_UI), 参数后面还有别的。
         th = re.search(r'tk\.Text\(grid, width=30, height=(\d+)', body)
@@ -3466,10 +3476,11 @@ class SettingsWindowFitsItsOwnFrame(unittest.TestCase):
         # 重算 —— 两边各算各的话守的是改之前的布局。
         self.assertTrue(hasattr(gt, "_FORM_ROW_PITCH"),
                         "设置窗行距没有命名常量了?")
-        return geom.group(1), gt._FORM_ROW_PITCH, int(th.group(1))
+        return geom, gt._FORM_ROW_PITCH, int(th.group(1))
 
     def test_the_save_button_is_not_squeezed_flat(self):
         u"""满高度才算数: 18px 那种是被压过的, 不是正常按钮。"""
+        import gpu_tray as gt
         geom, pitch, texth = self._real_params()
         root, grid, btn, _refs = self._build(geom, pitch=pitch, texth=texth)
         try:
@@ -3479,10 +3490,20 @@ class SettingsWindowFitsItsOwnFrame(unittest.TestCase):
                 got, want,
                 f"保存键只要 {got}px(要 {want}px): 设置窗高度 "
                 f"{geom} 装不下内容, pack 把它压平了")
-            self.assertLess(
-                grid.winfo_reqheight(),
-                int(geom.split("x")[1]) - 32 - want - 16,
-                "grid 请求高超过窗子给它的预算, 按钮迟早被压")
+            # 预算式里的三个数全部接回常量(原来是裸 32 / want / 16):
+            #   窗高 - 表单框上下 pady(_DIALOG_PAD_Y x2)
+            #        - 保存键自己 - 保存键上下 pady(_DIALOG_PAD_Y x2)
+            # §184 之后窗高按内容现算, 余量正好是 0 —— 所以判据从
+            # "严格小于"改成"装得下"(<=)。严格小于在零余量下会假红,
+            # 而零余量恰恰是本轮想要的结果: 多一个像素都会沉到保存键
+            # 下方, 把下边距撑得比上边距宽。
+            budget = (int(geom.split("x")[1])
+                      - 2 * gt._DIALOG_PAD_Y - want
+                      - 2 * gt._DIALOG_PAD_Y)
+            self.assertLessEqual(
+                grid.winfo_reqheight(), budget,
+                "grid 请求高 %d 超过窗子给它的预算 %d, 按钮迟早被压"
+                % (grid.winfo_reqheight(), budget))
         finally:
             root.destroy()
 
@@ -3648,6 +3669,393 @@ class SettingsWindowFitsItsOwnFrame(unittest.TestCase):
                 "名单 Text 的 grid 调用不许带 pady: %r —— 区块间隙已经由"
                 " rowconfigure 那一整行声明了, 再写一份会叠成双倍"
                 % m.group(1))
+
+class DialogsHaveSymmetricTopAndBottomPad(unittest.TestCase):
+    u"""两个对话框的上下留白必须一样宽(§184)。
+
+    改之前真渲染实测:
+
+    | 窗 | 上边距 | 下边距 | 差 |
+    |---|---|---|---|
+    | 设置窗 460x536 | 8 | 28 | 20 |
+    | 详情窗 520x320 | 8 | 12 | 4 |
+
+    上边距是 _DIALOG_PAD_Y(8), 下边距却是它加上「窗高减内容」的松弛。
+    病因不是 pady 写错了 —— 两处 pack 的 pady 都是对称的 8/8 —— 而是
+    **窗高写死成一个比内容大的数**, 而表单框不 expand(§169 的决定):
+    pack 把用不掉的像素全留给最后声明的那个控件下方, 于是松弛一律沉到
+    按钮下面。设置窗 536 比内容 516 多 20, 详情窗保底 320 比内容 316
+    多 4, 两个窗因此各歪一截。
+
+    §169 只做了「表单框不 expand」这一半: 那一步把松弛从「按钮上方」
+    挪到了「按钮下方」(否则视觉间隙被撑成 44px 的一个洞), 并没有消掉
+    它。另一半是窗高本身不留多余 —— 详情窗收尾早就按 reqheight 现算
+    (§169), 但它的保底数 320 仍比常规形态大 4px; 设置窗连现算都没有。
+
+    为什么是缺陷而不是"紧凑":
+    - 同一个窗上下留白差 20px, 用户看到的是保存键像贴在窗底、上面却空
+      着一截。反编译 AIDA64 Engineer 5.20 的二进制 DFM 里那个 790x503
+      的结果窗体内容区四边内边距是同一个数(7px), 没有哪一边另算(§159)。
+    - 两个对话框之间也不一致(28 vs 12), 来回切换时底边不在同一条横线上。
+    - 那段注释还写着"键下方 20px", 与实测 28px 不符: 它把「窗高减内容」
+      当成了「键到窗底」, 漏了保存键自己那份下 pady。账目说谎比布局歪
+      更难发现 —— 读代码的人会以为已经量过了。
+
+    三层守卫:
+    1. 静态: 两个窗的初始 geometry 都来自各自的保底常量; 两个窗都有
+       「按 reqheight 现算」的收尾循环; 保底常量等于各自的账面高度。
+    2. 真渲染: 两个窗都真建一次, 量「表单框顶边」与「窗底减按钮底边」
+       必须都等于 _DIALOG_PAD_Y, 且彼此相等; 顺带钉窗高不留松弛
+       (winfo_height == winfo_reqheight)与按钮没被压平。
+    3. 漂移: 换宽一截的字体重建, 上下仍对称 —— 对称性来自「窗高跟着
+       内容走」, 不来自某个字体下恰好凑巧的像素数。
+    """
+
+    def setUp(self):
+        import gpu_tray
+        self.tray = gpu_tray
+
+    def _build_settings(self, font=None):
+        u"""真建一次设置窗, 返回 (root, win, frm, btn)。
+
+        与 SettingsListKeyValueGap._build 同一套取舍: config.json 写临时
+        目录(addCleanup 收尸), 字体在 finally 里还原, 不调
+        _apply_fluent_theme()(它内部会再跑一次 _rebuild_fonts(), 会把
+        替身字体冲掉)。
+        """
+        import json as _json
+        import tkinter as _tk
+        tmp = tempfile.mkdtemp(prefix="gpumig_p184_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "config.json")
+        with io.open(cfg, "w", encoding="utf-8") as fh:
+            _json.dump({"threshold_percent": 40,
+                        "game_processes": ["game.exe"],
+                        "exclude_processes": ["chat.exe"]}, fh)
+        root = _tk.Tk()
+        saved = self.tray._FONT_UI
+        try:
+            if font is None:
+                self.tray._rebuild_fonts()
+            else:
+                self.tray._FONT_UI = font
+            app = object.__new__(self.tray.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app._settings_open = False
+            app.config_path = cfg
+            app._settings_build()
+            for _ in range(6):
+                root.update_idletasks()
+            root.update()
+            wins = [w for w in root.winfo_children()
+                    if isinstance(w, _tk.Toplevel)]
+            self.assertTrue(wins, "设置窗没建出来, 后面全是空转")
+            win = wins[-1]
+            frm = next(c for c in win.winfo_children()
+                       if isinstance(c, _tk.Frame)
+                       and c.pack_info().get("padx")
+                       == self.tray._DIALOG_PAD_X)
+            btn = next(c for c in win.winfo_children()
+                       if isinstance(c, _tk.Button))
+        finally:
+            self.tray._FONT_UI = saved
+        return root, win, frm, btn
+
+    def _build_detail(self, font=None):
+        u"""真建一次详情窗, 返回 (root, win, frm, btnrow)。
+
+        与 DetailKeyValueGap._build_detail 同一套: pid_to_name 打桩,
+        finally 里连字体一起还原。
+        """
+        import tkinter as _tk
+        root = _tk.Tk()
+        saved = (self.tray._FONT_UI, self.tray._FONT_UI_BOLD,
+                 self.tray.pid_to_name)
+        if font is None:
+            self.tray._rebuild_fonts()
+        else:
+            self.tray._FONT_UI = font
+            self.tray._FONT_UI_BOLD = (font[0], font[1], "bold")
+        self.tray.pid_to_name = lambda _pid: ("x", "C:/x.exe")
+        try:
+            app = object.__new__(self.tray.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app.snapshot = {"util_by_pid": {1: 1.0},
+                            "pid_names": {1: "x"}}
+            app._pref_status = lambda _full: "x"
+            app._detail_build(1, ["x", 1, "1%", "1%", "0%",
+                                  "0", "0", "x"])
+            for _ in range(6):
+                root.update_idletasks()
+            root.update()
+            wins = [w for w in root.winfo_children()
+                    if isinstance(w, _tk.Toplevel)]
+            self.assertTrue(wins, "详情窗没建出来, 后面全是空转")
+            win = wins[-1]
+            frames = [c for c in win.winfo_children()
+                      if isinstance(c, _tk.Frame)]
+            frm = next(c for c in frames
+                       if c.pack_info().get("padx")
+                       == self.tray._DIALOG_PAD_X)
+            btnrow = next(c for c in frames if c is not frm)
+        finally:
+            (self.tray._FONT_UI, self.tray._FONT_UI_BOLD,
+             self.tray.pid_to_name) = saved
+        return root, win, frm, btnrow
+
+    def _pads(self, win, frm, btn):
+        u"""(上边距, 下边距): 表单框顶边 / 窗底减按钮底边。"""
+        return (frm.winfo_y(),
+                win.winfo_height() - (btn.winfo_y() + btn.winfo_height()))
+
+    def test_both_dialogs_are_symmetric_top_and_bottom(self):
+        u"""两个窗真渲染: 上下留白都等于 _DIALOG_PAD_Y, 且彼此相等。"""
+        gt = self.tray
+        for tag, build in (("设置窗", self._build_settings),
+                           ("详情窗", self._build_detail)):
+            root, win, frm, btn = build()
+            try:
+                top, bottom = self._pads(win, frm, btn)
+                self.assertEqual(
+                    top, gt._DIALOG_PAD_Y,
+                    "%s 上边距 %dpx, 而 _DIALOG_PAD_Y=%d"
+                    % (tag, top, gt._DIALOG_PAD_Y))
+                self.assertEqual(
+                    bottom, gt._DIALOG_PAD_Y,
+                    "%s 下边距 %dpx, 而 _DIALOG_PAD_Y=%d: 窗高比内容多"
+                    "出来的像素沉到按钮下方了(表单框不 expand, pack 把"
+                    "松弛留给最后声明的控件)"
+                    % (tag, bottom, gt._DIALOG_PAD_Y))
+                self.assertEqual(
+                    top, bottom,
+                    "%s 上下不对称: 上 %d 下 %d" % (tag, top, bottom))
+                # 窗高不留松弛: 这是上下对称的**成因**, 单独钉住它,
+                # 免得有人靠给按钮补一份不对称的 pady 把表面对称凑出来。
+                self.assertEqual(
+                    win.winfo_height(), win.winfo_reqheight(),
+                    "%s 窗高 %d != 内容请求 %d: 多的 %dpx 没有去处"
+                    % (tag, win.winfo_height(), win.winfo_reqheight(),
+                       win.winfo_height() - win.winfo_reqheight()))
+                # 按钮不许被压平(收窗高不能收过头)。
+                self.assertEqual(
+                    btn.winfo_height(), btn.winfo_reqheight(),
+                    "%s 底部按钮被压平: %d < %d"
+                    % (tag, btn.winfo_height(), btn.winfo_reqheight()))
+            finally:
+                root.destroy()
+
+    def test_the_two_dialogs_share_one_bottom_pad(self):
+        u"""两个窗的下边距必须是同一个数 —— 来回切换时底边在同一条线上。"""
+        gt = self.tray
+        root_s, win_s, frm_s, btn_s = self._build_settings()
+        try:
+            _top_s, bottom_s = self._pads(win_s, frm_s, btn_s)
+        finally:
+            root_s.destroy()
+        root_d, win_d, frm_d, btn_d = self._build_detail()
+        try:
+            _top_d, bottom_d = self._pads(win_d, frm_d, btn_d)
+        finally:
+            root_d.destroy()
+        self.assertEqual(
+            bottom_s, bottom_d,
+            "两个对话框下边距不一样: 设置窗 %d, 详情窗 %d"
+            % (bottom_s, bottom_d))
+        self.assertEqual(bottom_s, gt._DIALOG_PAD_Y)
+
+    def test_the_floors_match_their_own_budgets(self):
+        u"""两个保底常量必须等于各自的账面高度, 不是随手取整的数。
+
+        账面(与源码注释同一套):
+          设置窗 = 表单 grid 请求高 + _DIALOG_PAD_Y x2
+                   + 保存键 28 + _DIALOG_PAD_Y x2
+          详情窗 = 8 行 x _FORM_ROW_PITCH + _DIALOG_PAD_Y x2
+                   + 按钮行 28 + _DETAIL_BTN_PAD_Y x2
+        写成 520/536/320 这种"整数好看"的值就会多出松弛, 而松弛一律沉到
+        按钮下方 —— 这正是本轮修的东西。
+        """
+        gt = self.tray
+        root, win, frm, btn = self._build_settings()
+        try:
+            want = (frm.winfo_reqheight() + 2 * gt._DIALOG_PAD_Y
+                    + btn.winfo_reqheight() + 2 * gt._DIALOG_PAD_Y)
+            self.assertEqual(
+                gt._SETTINGS_MIN_H, want,
+                "_SETTINGS_MIN_H=%d 与账面 %d 不符: 保底数大于账面就会"
+                "留出沉到按钮下方的松弛, 小于账面会把保存键压平"
+                % (gt._SETTINGS_MIN_H, want))
+        finally:
+            root.destroy()
+        want_d = (8 * gt._FORM_ROW_PITCH + 2 * gt._DIALOG_PAD_Y
+                  + 28 + 2 * gt._DETAIL_BTN_PAD_Y)
+        self.assertEqual(
+            gt._DETAIL_MIN_H, want_d,
+            "_DETAIL_MIN_H=%d 与账面 %d 不符(8 行常规形态)"
+            % (gt._DETAIL_MIN_H, want_d))
+        # 详情窗按钮行的留白必须与外层内边距同值, 否则「内容底 -> 按钮顶」
+        # 那段与设置窗不同宽(§169 立的规矩)。
+        self.assertEqual(gt._DETAIL_BTN_PAD_Y, gt._DIALOG_PAD_Y)
+
+    def test_both_windows_size_themselves_from_content(self):
+        u"""静态: 两个窗的初始 geometry 来自保底常量, 且都有现算收尾。
+
+        真渲染那条能抓「当前数值下不对称」, 抓不到「有人把现算循环删了
+        但恰好当前字体下仍然对称」—— gone 分支多插一行、或者换个字体,
+        写死的窗高当场就不够了。这条钉的是机制本身。
+        """
+        gt = self.tray
+        sbody = inspect.getsource(gt.TrayApp._settings_build)
+        dbody = inspect.getsource(gt.TrayApp._detail_build)
+        self.assertIn('root.geometry("460x%d" % _SETTINGS_MIN_H)', sbody,
+                      "设置窗初始 geometry 又写死成字面量了")
+        self.assertIn('root.geometry("520x%d" % _DETAIL_MIN_H)', dbody,
+                      "详情窗初始 geometry 又写死成字面量了")
+        for tag, body in (("设置窗", sbody), ("详情窗", dbody)):
+            self.assertIn("winfo_reqheight()", body,
+                          "%s 不再按内容现算窗高了: 写死的窗高一旦比内容"
+                          "大, 松弛就沉到按钮下方" % tag)
+            self.assertIn("for _ in range(3):", body,
+                          "%s 的现算不再循环到量稳: 第一遍 idletasks 之后"
+                          "折行才算完, 只量一遍会按旧值设窗高" % tag)
+
+    def test_symmetry_survives_the_fallback_fonts(self):
+        u"""漂移(另一支): 内容比保底**矮**时上下仍对称(§187)。
+
+        §184 只测了宽字体 —— 那一支内容比保底高, 走的是"涨"的分支。
+        而现算循环当时还有一句"比保底矮就顶回保底", 等于把保底当成硬
+        地板, 松弛照样沉到按钮下方。这一支从来没被量过。
+
+        **这不是构造出来的场景**: `_rebuild_fonts` 的候选字族是
+        ("Segoe UI Variable Text", "Segoe UI", "Tahoma"), 字号固定 9。
+        Win10 没有 Variable 字体, 必走第二候选 Segoe UI; 更老的机器走
+        Tahoma。真渲染实测(改前):
+
+        | 字族(9号) | 设置窗内容 | 上/下 | 详情窗内容 | 上/下 |
+        |---|---|---|---|---|
+        | Segoe UI Variable Text | 516 | 8/8 | 316 | 8/8 |
+        | Segoe UI | 498 | 8/**26** | 306 | 8/**18** |
+        | Tahoma | 501 | 8/**23** | 313 | 8/**11** |
+        | MS Sans Serif | 487 | 8/**37** | 303 | 8/**21** |
+
+        保底常量只是**初始** geometry 与账面参照, 不是下限: reqheight
+        已经把控件自己的请求算进去了, 按它设窗高不会压平任何东西 ——
+        压平只发生在窗高 < 内容时。
+
+        本机装不上的字族跳过(Tk 会静默替换成别的, 量到的就不是那一档),
+        但至少要有一档真的比保底矮, 否则这条用例什么也没验。
+        """
+        import tkinter.font as _tkfont
+        gt = self.tray
+        root0, win0, frm0, btn0 = self._build_settings()
+        try:
+            floor_s = win0.winfo_reqheight()
+        finally:
+            root0.destroy()
+        root1, win1, frm1, btn1 = self._build_detail()
+        try:
+            floor_d = win1.winfo_reqheight()
+        finally:
+            root1.destroy()
+        # families() 要有一个活的 Tk root(没有就 RuntimeError:
+        # "Too early to use font.families()"), 而上面两个窗都已
+        # destroy 掉了。单开一个隐藏的 root 查字族, 查完就收。
+        import tkinter as _tk
+        probe_root = _tk.Tk()
+        probe_root.withdraw()
+        try:
+            have = {f.lower(): f for f in _tkfont.families()}
+        finally:
+            probe_root.destroy()
+        tried = 0
+        shorter = 0
+        for fam in ("Segoe UI", "Tahoma", "MS Sans Serif",
+                    "Microsoft YaHei UI"):
+            real = have.get(fam.lower())
+            if real is None:
+                continue
+            font = (real, gt._FONT_UI_SPEC[1])
+            for tag, build, floor in (("设置窗", self._build_settings, floor_s),
+                                      ("详情窗", self._build_detail, floor_d)):
+                root, win, frm, btn = build(font=font)
+                try:
+                    tried += 1
+                    need = win.winfo_reqheight()
+                    if need < floor:
+                        shorter += 1
+                    top, bottom = self._pads(win, frm, btn)
+                    self.assertEqual(
+                        top, bottom,
+                        "%s 在 %s 下上下不对称: 上 %d 下 %d(内容 %d, "
+                        "默认档 %d)"
+                        % (tag, real, top, bottom, need, floor))
+                    self.assertEqual(top, gt._DIALOG_PAD_Y)
+                    self.assertEqual(
+                        win.winfo_height(), need,
+                        "%s 在 %s 下窗高 %d != 内容请求 %d: 保底被当成了"
+                        "硬地板, 松弛沉到按钮下方"
+                        % (tag, real, win.winfo_height(), need))
+                    self.assertEqual(
+                        btn.winfo_height(), btn.winfo_reqheight(),
+                        "%s 在 %s 下底部按钮被压平" % (tag, real))
+                finally:
+                    root.destroy()
+        self.assertGreater(tried, 0,
+                           "一个候选字族都没装上, 这条用例空转了")
+        self.assertGreater(
+            shorter, 0,
+            "没有任何一档的内容比保底矮: 这条用例守的那一支没被走到")
+
+    def test_the_floor_is_not_used_as_a_hard_minimum(self):
+        u"""静态: 现算循环不许再出现"比保底矮就顶回保底"的分支。
+
+        真渲染那条能抓当前机器上的不对称, 抓不到"有人把兜底分支加回来
+        但本机所有字族恰好都不比保底矮"。这条钉的是机制本身。
+        """
+        gt = self.tray
+        for tag, fn, const in (("设置窗", gt.TrayApp._settings_build,
+                                "_SETTINGS_MIN_H"),
+                               ("详情窗", gt.TrayApp._detail_build,
+                                "_DETAIL_MIN_H")):
+            body = inspect.getsource(fn)
+            tail = body[body.find("need = -1"):]
+            self.assertIn("need = -1", body,
+                          "%s 的现算收尾不见了" % tag)
+            self.assertNotIn(
+                "elif got < %s" % const, tail,
+                "%s 又把保底当硬地板了: 内容比它矮时窗高顶回保底, "
+                "松弛沉到按钮下方(§187)" % tag)
+            self.assertNotIn(
+                "if got > %s" % const, tail,
+                "%s 的现算只在内容超过保底时才生效: 矮的那一支没人管"
+                % tag)
+
+    def test_symmetry_survives_a_wider_font(self):
+        u"""漂移: 宽字体下上下仍对称。
+
+        对称性来自「窗高跟着内容走」这个机制, 不是某个字体下凑巧的像素
+        数。宽字体让 ipady 掉到 0、名单 Text 变高, 内容总高跟着变 ——
+        写死窗高的话这一档立刻歪。
+        """
+        gt = self.tray
+        wide = ("Arial", 16)
+        for tag, build in (("设置窗", self._build_settings),
+                           ("详情窗", self._build_detail)):
+            root, win, frm, btn = build(font=wide)
+            try:
+                top, bottom = self._pads(win, frm, btn)
+                self.assertEqual(
+                    top, bottom,
+                    "%s 在宽字体下上下不对称: 上 %d 下 %d"
+                    % (tag, top, bottom))
+                self.assertEqual(top, gt._DIALOG_PAD_Y)
+                self.assertEqual(
+                    win.winfo_height(), win.winfo_reqheight(),
+                    "%s 在宽字体下窗高与内容请求不符" % tag)
+            finally:
+                root.destroy()
+
 
 class SettingsBlockGapBeatsRowGap(unittest.TestCase):
     u"""表单的区块间隙必须大于同一渲染里最大的视觉行间隙(§176)。
@@ -7112,6 +7520,59 @@ class SparkGeometryConstants(unittest.TestCase):
                       gm._PANEL_STYLE)
         self.assertIn(".spark{display:block;width:100%;" + want,
                       gm._PANEL_STYLE)
+
+    def test_the_empty_state_reserves_the_same_height(self):
+        u"""空态那行字也必须占满 _SPARK_H, 否则来数据时下方整片跳(§186)。
+
+        真浏览器实测(Chrome 开 panel_html 的输出): 改前空态 .sparkempty
+        只有一行文字高 16px, 采到第二个点换成 .sparkwrap 之后是 46px ——
+        筛选框 / 表格 / 提示行 / 会话累计**四个都往下跳 30px**。
+
+        这是实时面板, 启动后必然发生一次: 第一轮只有一个点走空态, 第二轮
+        起有折线。用户正要点筛选框时它从手底下跑掉。
+
+        托盘那边早就锁死了(spark_box 用 pack_propagate(False) +
+        height=_SPARK_H), Web 侧没跟上 —— 与 §170 表格行高、§185 区块间隙
+        同一类跨面漏账。
+        """
+        block = _css_block(gm._PANEL_STYLE, ".sparkempty")
+        m = re.search(r"min-height:(\d+)px", block)
+        self.assertIsNotNone(
+            m, ".sparkempty 没有 min-height: 空态只占一行文字高(16px), "
+               "采到第二个点变成 46px, 下方内容整片跳 30px")
+        self.assertEqual(
+            int(m.group(1)), gm._SPARK_H,
+            ".sparkempty 的 min-height=%s 与 _SPARK_H=%d 不是同一个数: "
+            "空态与有数据两种形态高度不同, 切换时布局照样跳"
+            % (m.group(1), gm._SPARK_H))
+
+    def test_the_empty_state_uses_min_height_not_height(self):
+        u"""必须是 min-height 而不是 height —— 窄屏上长文案会折行。
+
+        空态文案有两种: "核显占用趋势 (每 10 秒一点)" 与 "最近 30 分钟无
+        采样数据 (暂停监控或休眠后会出现)"。后者在窄屏上折成两行, 写死
+        height 会把第二行裁掉 —— 而那句话正是用户最需要读懂的(它解释
+        了为什么图是空的)。
+        """
+        block = _css_block(gm._PANEL_STYLE, ".sparkempty")
+        self.assertNotIn(
+            "height:%dpx" % gm._SPARK_H,
+            block.replace("min-height:%dpx" % gm._SPARK_H, ""),
+            ".sparkempty 写死了 height: 窄屏上长文案折行会被裁掉")
+
+    def test_the_tray_locks_the_spark_box_too(self):
+        u"""跨面: 托盘的趋势图容器也锁死同样的高度, 空态不塌。
+
+        没有这条, 有人把托盘那边的 pack_propagate(False) 去掉, Web 这边
+        的守卫照样绿, 而两个面又开始各跳各的。
+        """
+        tray = self._tray_source()
+        self.assertIn("spark_box = tk.Frame(root, bg=_PANEL_BG, "
+                      "height=_SPARK_H)", tray,
+                      "托盘趋势图容器不再按 _SPARK_H 锁高度")
+        self.assertIn("spark_box.pack_propagate(False)", tray,
+                      "托盘趋势图容器又跟着内容缩了: 空态时会塌成一行字高, "
+                      "与 Web 侧刚修好的那处重新分家")
 
     def test_the_ring_buffer_matches_the_point_cap(self):
         u"""cmd_monitor 里的 deque 上限就是 _SPARK_MAX_POINTS。"""
@@ -10591,7 +11052,14 @@ class WebPanelResponsive(unittest.TestCase):
         html = gm.panel_html(ModeDisplay.SNAP, {})
         self.assertIn("<div class=tw><table>", html)
         self.assertIn("</table></div>", html)
-        self.assertIn(".tw{overflow-x:auto}", gm._PANEL_STYLE)
+        # 钉属性而不是整条规则(§185): 原来断言的是
+        # ".tw{overflow-x:auto}" 整个字符串, §185 给 .tw 补了
+        # margin-top(筛选框 -> 表格的区块间隙)之后这条当场红 ——
+        # 而它要守的「横向滚动」一个像素都没坏。整串匹配把
+        # 「这条规则里还有别的属性吗」也当成了契约。
+        self.assertIn("overflow-x:auto",
+                      _css_block(gm._PANEL_STYLE, ".tw"),
+                      ".tw 不再横向滚动: 窄屏上表格会撑破布局")
 
 
 class FilterParity(unittest.TestCase):
@@ -11393,6 +11861,117 @@ class WebPanelLegibility(unittest.TestCase):
                         bad.append((hexs, bg, round(ratio, 2)))
         self.assertEqual(bad, [],
                          "这些文字色在自家主题的底上不达 AA: %s" % bad)
+
+
+class WebPanelFilterToTableGap(unittest.TestCase):
+    u"""Web 面板筛选框与表格之间必须有区块间隙, 且与托盘同数(§185)。
+
+    改之前真浏览器实测(Chrome 开 panel_html 的输出量的):
+
+    | 相邻对 | Web | 托盘 |
+    |---|---|---|
+    | 趋势图 -> 筛选框 | 10 | — |
+    | **筛选框 -> 表格** | **0** | **16** |
+    | 表格 -> 提示行 | 8 | — |
+
+    `.tw` 那条规则原来只有 `overflow-x:auto`, 一个 margin 都没有; 而
+    `#q` 是 `inline-block`、自己也不带 margin —— 于是筛选框底边与表头
+    顶边**贴在一起**, 输入框直接磨在表头上。托盘同一处是 `_BLOCK_GAP`
+    (16), 两个面在同一件事上差了一整个区块间隙。
+
+    为什么是缺陷而不是"紧凑":
+    - §177 已经把规矩立好了: 区块间隙 = 行距的一半 = 16, 且不许小于
+      同一渲染里的视觉行间隙。Web 表格的行盒是 padding 8*2 +
+      line-height 15 + border 1 = 32, 视觉行间隙 16px —— 这一处 0px
+      连自己的行间隙都赢不过, 与托盘改前的 4/16 是同一类毛病, 更极端。
+    - §173/§175/§178 修的都是"相邻控件 0px 磨在一起", 那三轮全在托盘侧;
+      Web 侧同一类毛病从来没被扫过。这是第一次。
+    - 外部参照同 §162/§174: 反编译 AIDA64 Engineer 5.20 的二进制 DFM 里
+      没有一处间距交给默认值, 也没有一处相邻控件 0px 贴在一起。
+
+    属主: `.tw` 声明自己的 margin-top, 不在 `#q` 那边写 margin-bottom。
+    每个间隙只许一个属主(§162), 两边都写会叠成 32px。实测两方案都不
+    折叠(`#q` 是 inline-block, 不参与相邻块级 margin 折叠), 所以选属主
+    看的是语义: 这是"表格区块"的上边距, 不是"输入框"的下边距。
+
+    与仓库既有取舍一致: 不引入浏览器依赖(全套单测只用静态 CSS 解析 +
+    真 Tk)。真浏览器那一步是本轮的探针证据, 记在 HANDOFF §185 里;
+    这里钉的是「CSS 声明的形状」与「跨面同数」这两件可离线验的事。
+    """
+
+    def test_the_table_block_declares_its_own_top_margin(self):
+        u""".tw 必须明写 margin-top, 不许落在默认值(0)上。"""
+        block = _css_block(gm._PANEL_STYLE, ".tw")
+        self.assertIn("overflow-x:auto", block,
+                      ".tw 的横向滚动没了: 窄屏上表格会把布局撑破")
+        m = re.search(r"margin:(\d+)px 0 0", block)
+        self.assertIsNotNone(
+            m, ".tw 没有 margin-top: 筛选框底边与表头顶边贴在一起"
+               "(实测 0px), 而托盘同一处是 _BLOCK_GAP")
+        self.assertGreater(int(m.group(1)), 0,
+                           ".tw 的 margin-top 是 0: 等于没写")
+
+    def test_the_gap_matches_the_tray_block_gap(self):
+        u"""跨面同数: Web 的 .tw margin-top == 托盘 _BLOCK_GAP。"""
+        import gpu_tray as gt
+        block = _css_block(gm._PANEL_STYLE, ".tw")
+        m = re.search(r"margin:(\d+)px 0 0", block)
+        self.assertIsNotNone(m, ".tw 的 margin-top 不见了")
+        self.assertEqual(
+            int(m.group(1)), gt._BLOCK_GAP,
+            "托盘 %dpx / Web %spx: 同一个「筛选栏 -> 表格」两种间距"
+            % (gt._BLOCK_GAP, m.group(1)))
+
+    def test_the_gap_beats_the_web_row_gap(self):
+        u"""区块间隙必须赢过 Web 表格自己的视觉行间隙(§177 的规矩)。
+
+        行间隙不拿写死的数: 从 th,td 的 padding 现算(padding_y * 2),
+        与托盘那边「_ROW_H - linespace」是同一个口径的两面。
+        """
+        import gpu_tray as gt
+        row = _css_block(gm._PANEL_STYLE, "th,td")
+        pad = re.search(r"padding:(\d+)px", row)
+        self.assertIsNotNone(pad, "th,td 的 padding 不见了")
+        row_gap = 2 * int(pad.group(1))
+        block = _css_block(gm._PANEL_STYLE, ".tw")
+        m = re.search(r"margin:(\d+)px 0 0", block)
+        self.assertIsNotNone(m, ".tw 的 margin-top 不见了")
+        self.assertGreaterEqual(
+            int(m.group(1)), row_gap,
+            "区块间隙 %spx 小于表格自己的视觉行间隙 %dpx: 用户会把"
+            "「筛选框 -> 表格」读成表格又多了一行(§177)"
+            % (m.group(1), row_gap))
+        # 顺带钉住比例本身: 与 _FORM_BLOCK_GAP / _BLOCK_GAP 同一把尺。
+        self.assertEqual(gt._BLOCK_GAP * 2, gt._ROW_H,
+                         "_BLOCK_GAP 不再是行距的一半")
+
+    def test_only_one_owner_declares_this_gap(self):
+        u"""#q 不许也写 margin-bottom —— 两边都写会叠成双倍(§162)。"""
+        q = _css_block(gm._PANEL_STYLE, "#q")
+        self.assertNotIn(
+            "margin", q,
+            "#q 自己也声明了 margin: 「筛选框 -> 表格」这个间隙有两个"
+            "属主, 会叠成 2*_BLOCK_GAP(§162 筛选栏 6/12/6/6 同款坑)")
+
+    def test_the_filter_box_still_precedes_the_table(self):
+        u"""结构前提: #q 在 .tw 之前, 否则上面量的不是这一处。
+
+        没有这条, 有人把输入框挪到表格下面, 三条几何断言照样绿, 而
+        它们守的那处间隙已经不存在了。
+        """
+        snap = {"ts": 0, "threshold": 40, "history": [],
+                "pid_names": {1: "x.exe"},
+                "util_by_pid": {1: 1.0}, "gpu_all_by_pid": {1: 1.0},
+                "dgpu_util_by_pid": {1: 1.0},
+                "shared_by_pid": {1: 0}, "dedicated_by_pid": {1: 0}}
+        html = gm.panel_html(snap, {})
+        iq = html.find("id=q")
+        itw = html.find("class=tw")
+        self.assertGreater(iq, 0, "面板里没有筛选框 #q")
+        self.assertGreater(itw, 0, "面板里没有表格容器 .tw")
+        self.assertLess(iq, itw,
+                        "筛选框不再排在表格之前: 这条契约量的那一处"
+                        "间隙已经换了位置")
 
 
 class WebPanelGpuInfoSpacing(unittest.TestCase):
@@ -12900,10 +13479,18 @@ class TrayPanelStatusFloor(unittest.TestCase):
                          "老存档的矮窗口原样还回去, 趋势图就被压成 1px")
 
     def test_a_tall_window_keeps_the_height_the_user_chose(self):
-        u"""够高的窗口不许被动手: 拉高是为了看更多行。"""
+        u"""工作区装得下的高度不许被动手: 拉高是为了看更多行。
+
+        越过上限的那半归 TrayPanelHeightCeiling(§182)管: 1200x900 在 949
+        的屏上底边在屏幕外, 会被收到 869 并把 y 收回 0。
+        """
         import gpu_tray as gt
-        for text in ("1040x700+10+10", "1200x900+0+0"):
-            self.assertEqual(gt._onscreen_geometry(text, 1512, 949), text)
+        ceiling = 949 - gt._PANEL_TASKBAR_RESERVE
+        self.assertEqual(gt._onscreen_geometry("1040x700+10+10", 1512, 949),
+                         "1040x700+10+10")
+        self.assertEqual(
+            gt._onscreen_geometry("1040x%d+0+0" % ceiling, 1512, 949),
+            "1040x%d+0+0" % ceiling)
 
     def test_the_table_row_box_matches_the_web_panel(self):
         u"""表格行的整个盒子 —— 行高与行内留白 —— 托盘和 Web 得同一个数。
@@ -13130,6 +13717,955 @@ class TrayPanelStatusFloor(unittest.TestCase):
         self.assertEqual(int(hit.group(1)), gt._SPARK_GAP,
                          "托盘 %dpx / Web %spx: 同一个趋势图两种间距"
                          % (gt._SPARK_GAP, hit.group(1)))
+
+class PanelColumnsRefitWhenTheWindowNarrows(unittest.TestCase):
+    u"""面板窗口被拖窄之后, 表格列宽必须跟着重算(§191)。
+
+    §189/§190 两轮把列宽收拾干净了: 默认列宽按内容量给, 存档列宽夹在
+    区间里。但它们都只算了**建窗那一刻**的表格实占。
+
+    §190 之后所有列都是 `stretch=False`(stretch 列的 width 会被容器改写,
+    用户的拖动就永远不生效), 于是列宽成了定死的数。实测: 面板按默认
+    1040 打开, 用户把窗口拖到 650 宽 —— name 仍是 593, **七列全被推出
+    视口**:
+
+    | 拖到 | 表格实占 | name | 超出视口的列 |
+    |---|---|---|---|
+    | 900 | 884 | 593 | smem, pref |
+    | 722 | 706 | 593 | igpu, dgpu, dmem, smem, pref |
+    | 650 | 634 | 593 | **pid, gpu, igpu, dgpu, dmem, smem, pref** |
+
+    用户看到的是一张只有进程名的表 —— PID / GPU% / 内存全部消失, 而
+    那正是这张表存在的理由。
+
+    修法: name 列宽随表格实占现算(模块级 `_fit_name_column`), 并绑上
+    `<Configure>` 让窗口尺寸一变就重算。
+
+    与 ArchivedColumnWidthsStayOnScreen 的分工: 那条守**存档**越界(建窗
+    那一刻的守恒), 这条守**窗口缩放**之后的守恒。
+    """
+
+    def _build(self, width=1040, widths=None):
+        u"""真建一次面板, 返回 (root, win, tree)。
+
+        `widths` 是要写进 panel_ui.json 的列宽存档(None = 不写存档文件,
+        面板按默认布局打开)。不写这个文件的话存档那条路根本没被走到。
+        """
+        import json as _json
+        import tkinter as _tk
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p191_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "config.json")
+        with io.open(cfg, "w", encoding="utf-8") as fh:
+            _json.dump({"threshold_percent": 40}, fh)
+        if widths is not None:
+            with io.open(os.path.join(tmp, "panel_ui.json"), "w",
+                         encoding="utf-8") as fh:
+                _json.dump({"geometry": "1040x%d" % gt._PANEL_MIN_H,
+                            "topmost": False, "filter": "", "sort": {},
+                            "widths": widths}, fh)
+        root = _tk.Tk()
+        root.withdraw()
+        saved = (gt._FONT_UI, gt._UI_FILE, gt.pid_to_name)
+        try:
+            gt._rebuild_fonts()
+            gt._apply_fluent_theme()
+            gt.pid_to_name = lambda p: ("proc.exe", "C:/dir/proc.exe")
+            snap = {"ts": 0, "pid_names": {123456: "proc.exe"},
+                    "util_by_pid": {123456: 5.0},
+                    "gpu_all_by_pid": {123456: 20.0},
+                    "dgpu_util_by_pid": {123456: 20.0},
+                    "shared_by_pid": {123456: 8 * 1048576},
+                    "dedicated_by_pid": {123456: 64 * 1048576},
+                    "summary": {}, "totals": {}, "conn": {}, "policy": {},
+                    "disk": {}, "gpuinfo": {}, "session": {}, "history": []}
+            app = object.__new__(gt.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app.panel_open = False
+            app.lock = threading.Lock()
+            app._last_render_sig = None
+            app.config_path = cfg
+            app.sort_state = {"col": "auto", "desc": True}
+            app.snapshot = snap
+            app.filter_text = ""
+            app._name_cache = {}
+            app._name_ts = 0.0
+            app._pref_cache = {}
+            app._pref_ts = 0.0
+            gt._UI_FILE = os.path.join(tmp, "panel_ui.json")
+            app._panel_build()
+            wins = [w for w in root.winfo_children()
+                    if isinstance(w, _tk.Toplevel)]
+            self.assertTrue(wins, "面板没建出来, 后面全是空转")
+            win = wins[-1]
+            win.geometry("%dx%d" % (width, gt._PANEL_MIN_H))
+            for _ in range(10):
+                root.update_idletasks()
+            root.update()
+            tree = next(c for c in win.pack_slaves()
+                        if c.winfo_class() == "Treeview")
+            self.assertTrue(tree.get_children(), "表格没刷出行")
+            return root, win, tree
+        finally:
+            gt._FONT_UI, gt._UI_FILE, gt.pid_to_name = saved
+
+    def test_narrowing_the_window_keeps_every_column_visible(self):
+        u"""从 1040 一路拖到 650, 每一列都还在视口内。"""
+        root, win, tree = self._build(1040)
+        try:
+            cols = tree.cget("columns")
+            for width in (1040, 900, 722, 650):
+                win.geometry("%dx%d" % (width, gt_h()))
+                for _ in range(8):
+                    root.update_idletasks()
+                    root.update()
+                tree_w = tree.winfo_width()
+                kids = tree.get_children()
+                for cid in cols:
+                    box = tree.bbox(kids[0], cid)
+                    self.assertIsNotNone(box, "%s 列拿不到 bbox" % cid)
+                    self.assertLessEqual(
+                        box[0] + box[2], tree_w,
+                        "拖到 %d 宽时 %s 列右缘 %d 越出表格实占 %d: "
+                        "用户只看得见进程名, 别的列全消失"
+                        % (width, cid, box[0] + box[2], tree_w))
+                total = sum(int(tree.column(c, "width")) for c in cols)
+                self.assertLessEqual(
+                    total, tree_w - 4,
+                    "拖到 %d 宽时列宽合计 %d 超过表格实占 %d"
+                    % (width, total, tree_w - 4))
+                # 每列宽度都必须是**正数**: 守恒写成"从现值里减"时, 极端
+                # 情况下会算出负宽度, 而负宽度恰好能让合计对上 —— 布局
+                # 却是坏的(负宽的列画不出来)。
+                for cid in cols:
+                    w = int(tree.column(cid, "width"))
+                    self.assertGreater(
+                        w, 0,
+                        "拖到 %d 宽时 %s 列宽 %d: 列宽不能是负数或零"
+                        % (width, cid, w))
+                # name 的下限(至少装得下"进程"这个列头)是**保证**给的:
+                # 七列守恒时先给它留出 floor, 剩下的预算才由七列分。
+                # 写成"从现值里减"的话, 整除的零头会让七列少让一点,
+                # name 反而被挤到下限以下。
+                import gpu_tray as _gt
+                lo, _hi = _gt._col_width_limits()
+                floor = lo.get("name", 28) if lo else 28
+                self.assertGreaterEqual(
+                    int(tree.column("name", "width")), floor,
+                    "拖到 %d 宽时 name 列宽 %d 低于下限 %d: 七列守恒时"
+                    "没给它留出位置" % (width,
+                                        int(tree.column("name", "width")),
+                                        floor))
+        finally:
+            root.destroy()
+
+    def test_a_lopsided_archive_still_leaves_room_for_the_name(self):
+        u"""七列的 slack 不一样大时, 也得给 name 留出它的下限。
+
+        存档全填 5000 时七列被夹到同一个上限(lo + 配额), slack 一样大 ——
+        两种守恒写法(按比例**重新分配**预算 / 从现值里**减**)结果相同,
+        抓不出差别。所以要有一个 slack 不均匀的存档: pref 落在区间中间
+        (120, 上下限是 108/148), 其余六列都贴上限。
+        """
+        import gpu_tray as gt
+        cols = ("name", "pid", "gpu", "igpu", "dgpu", "dmem", "smem", "pref")
+        widths = {c: 5000 for c in cols}
+        widths["pref"] = 120
+        root, win, tree = self._build(1040, widths)
+        try:
+            win.geometry("650x%d" % gt._PANEL_MIN_H)
+            for _ in range(8):
+                root.update_idletasks()
+                root.update()
+            lo, _hi = gt._col_width_limits()
+            floor = lo.get("name", 28) if lo else 28
+            name_w = int(tree.column("name", "width"))
+            self.assertGreaterEqual(
+                name_w, floor,
+                "name 列宽 %d 低于下限 %d: 七列 slack 不均匀时守恒没收好"
+                % (name_w, floor))
+        finally:
+            root.destroy()
+
+    def test_the_name_column_shrinks_with_the_window(self):
+        u"""name 列要真的跟着缩 —— 不缩就等于没重算。"""
+        root, win, tree = self._build(1040)
+        try:
+            wide = int(tree.column("name", "width"))
+            win.geometry("650x%d" % gt_h())
+            for _ in range(8):
+                root.update_idletasks()
+                root.update()
+            narrow = int(tree.column("name", "width"))
+            self.assertLess(
+                narrow, wide,
+                "拖窄之后 name 列宽没变(%d): 余量没跟着让给别的列"
+                % wide)
+        finally:
+            root.destroy()
+
+    def test_widening_the_window_gives_the_space_back_to_the_name(self):
+        u"""反过来也要跟着长 —— 窗口拉宽后余量还给进程名。"""
+        root, win, tree = self._build(1040)
+        try:
+            win.geometry("650x%d" % gt_h())
+            for _ in range(8):
+                root.update_idletasks()
+                root.update()
+            narrow = int(tree.column("name", "width"))
+            win.geometry("1040x%d" % gt_h())
+            for _ in range(8):
+                root.update_idletasks()
+                root.update()
+            wide = int(tree.column("name", "width"))
+            self.assertGreater(
+                wide, narrow,
+                "拉宽之后 name 列宽没变(%d): 余量白扔了" % narrow)
+        finally:
+            root.destroy()
+
+    def test_the_resize_handler_is_bound(self):
+        u"""静态: 必须绑上 <Configure>, 否则只在建窗时算一次。"""
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        self.assertIn('tree.bind("<Configure>"', body,
+                      "表格没绑 <Configure>: 窗口尺寸变了不重算 name 列")
+
+
+def gt_h():
+    """面板的保底高度(测试里直接问模块, 不写死)。"""
+    import gpu_tray as gt
+    return gt._PANEL_MIN_H
+
+
+class ArchivedColumnWidthsStayOnScreen(unittest.TestCase):
+    u"""panel_ui.json 里存档的列宽不许把别的列推出视口(§190)。
+
+    §189 修的是"默认列宽按内容量给"; 但存档的列宽是另一条路 —— 用户拖过
+    之后存在 panel_ui.json, 下次开面板直接覆盖默认值。原来的读档只过滤
+    "正整数", 于是两个极端都合法:
+
+    | 存档 | 改前列宽合计 | 表格实占 | 后果 |
+    |---|---|---|---|
+    | name=5000 | 5427 | 1024 | **八列全部推到视口外** |
+    | all=1 | 8 | 1024 | 七列压成 1px, 内容一个字都看不见 |
+
+    实测 bbox(5000 那档): name 起 x=1、pid 起 x=5001, 而表格实占 1040 ——
+    用户看到的是一张**空表**, 得横着拖很久才找得到数据。
+
+    第二条缺陷同样重要: **用户拖动的 name 宽度从来没生效过**。ttk 的
+    stretch 列 width 会被容器改写(实测: 请求 200 -> 实占 748), 所以 §189
+    让 name 独占 stretch(True) 之后, 存档里的 name 宽度存了、记了, 下次
+    开面板就被容器改回去。现在所有列 stretch=False, name 的宽度由收尾
+    按「表格实占减去其余列」与「用户存的那个数」取小者现算。
+
+    与 §189 那个类分工: 那条守**默认**列宽, 这条守**存档**列宽。
+    """
+
+    def _build(self, widths, width=1040):
+        u"""真建一次面板(带 widths 存档), 返回 (root, win, tree)。"""
+        import json as _json
+        import tkinter as _tk
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p190_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "config.json")
+        with io.open(cfg, "w", encoding="utf-8") as fh:
+            _json.dump({"threshold_percent": 40}, fh)
+        ui = os.path.join(tmp, "panel_ui.json")
+        with io.open(ui, "w", encoding="utf-8") as fh:
+            _json.dump({"geometry": "%dx%d" % (width, gt._PANEL_MIN_H),
+                        "topmost": False, "filter": "", "sort": {},
+                        "widths": widths}, fh)
+        root = _tk.Tk()
+        root.withdraw()
+        saved = (gt._FONT_UI, gt._UI_FILE, gt.pid_to_name)
+        try:
+            gt._rebuild_fonts()
+            gt._apply_fluent_theme()
+            gt.pid_to_name = lambda p: ("proc.exe", "C:/proc.exe")
+            snap = {"ts": 0, "pid_names": {1: "proc.exe"},
+                    "util_by_pid": {1: 5.0},
+                    "gpu_all_by_pid": {1: 20.0},
+                    "dgpu_util_by_pid": {1: 20.0},
+                    "shared_by_pid": {1: 8 * 1048576},
+                    "dedicated_by_pid": {1: 64 * 1048576},
+                    "summary": {}, "totals": {}, "conn": {}, "policy": {},
+                    "disk": {}, "gpuinfo": {}, "session": {}, "history": []}
+            app = object.__new__(gt.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app.panel_open = False
+            app.lock = threading.Lock()
+            app._last_render_sig = None
+            app.config_path = cfg
+            app.sort_state = {"col": "auto", "desc": True}
+            app.snapshot = snap
+            app.filter_text = ""
+            app._name_cache = {}
+            app._name_ts = 0.0
+            app._pref_cache = {}
+            app._pref_ts = 0.0
+            gt._UI_FILE = ui
+            app._panel_build()
+            wins = [w for w in root.winfo_children()
+                    if isinstance(w, _tk.Toplevel)]
+            self.assertTrue(wins, "面板没建出来, 后面全是空转")
+            win = wins[-1]
+            for _ in range(10):
+                root.update_idletasks()
+            root.update()
+            tree = next(c for c in win.pack_slaves()
+                        if c.winfo_class() == "Treeview")
+            self.assertTrue(tree.get_children(), "表格没刷出行")
+            return root, win, tree
+        finally:
+            gt._FONT_UI, gt._UI_FILE, gt.pid_to_name = saved
+
+    def test_no_column_is_pushed_out_of_the_viewport(self):
+        u"""四种越界存档 x 四档窗宽: 每一列都还看得见。"""
+        cols = ("name", "pid", "gpu", "igpu", "dgpu", "dmem", "smem", "pref")
+        for widths in ({"name": 5000}, {"name": 5000, "pid": 5000},
+                       {c: 5000 for c in cols}, {c: 1 for c in cols}):
+            for width in (1040, 900, 722, 650):
+                root, win, tree = self._build(widths, width)
+                try:
+                    tw = tree.winfo_width()
+                    for cid in tree.cget("columns"):
+                        box = tree.bbox(tree.get_children()[0], cid)
+                        self.assertIsNotNone(box, "%s 列拿不到 bbox" % cid)
+                        self.assertLessEqual(
+                            box[0] + box[2], tw,
+                            "存档 %r / 窗宽 %d: %s 列右缘 %d 越出表格实占 %d"
+                            % (widths, width, cid, box[0] + box[2], tw))
+                finally:
+                    root.destroy()
+
+    def test_the_total_never_exceeds_the_table(self):
+        u"""列宽合计不得超过表格实占(减 ttk 的 4px 边框)。"""
+        cols = ("name", "pid", "gpu", "igpu", "dgpu", "dmem", "smem", "pref")
+        for widths in ({}, {"name": 5000}, {c: 5000 for c in cols},
+                       {c: 1 for c in cols}, {"name": 300, "pid": 300}):
+            for width in (1040, 900, 722, 650):
+                root, win, tree = self._build(widths, width)
+                try:
+                    total = sum(int(tree.column(c, "width"))
+                                for c in tree.cget("columns"))
+                    self.assertLessEqual(
+                        total, tree.winfo_width() - 4,
+                        "存档 %r / 窗宽 %d: 列宽合计 %d 超过表格实占 %d"
+                        % (widths, width, total, tree.winfo_width() - 4))
+                    # 列宽必须是正数: 负宽度恰好能让"合计"对上, 布局却
+                    # 是坏的(负宽的列画不出来)。
+                    for cid in tree.cget("columns"):
+                        w = int(tree.column(cid, "width"))
+                        self.assertGreater(
+                            w, 0,
+                            "存档 %r / 窗宽 %d: %s 列宽 %d, 不能是负数或零"
+                            % (widths, width, cid, w))
+                finally:
+                    root.destroy()
+
+    def test_a_saved_name_width_is_actually_honoured(self):
+        u"""用户拖出来的 name 宽度必须真的生效。
+
+        这是 §190 的第二条缺陷: ttk 的 stretch 列 width 会被容器改写, 所以
+        §189 让 name 独占 stretch 之后, 存档的宽度存了也从没被用上。
+        """
+        for saved in (250, 400, 500):
+            root, win, tree = self._build({"name": saved}, 1040)
+            try:
+                got = int(tree.column("name", "width"))
+                self.assertEqual(
+                    got, saved,
+                    "存档的 name 宽度 %d 没生效(实占 %d): 用户拖了等于没拖"
+                    % (saved, got))
+            finally:
+                root.destroy()
+
+    def test_a_saved_name_width_is_capped_by_the_available_space(self):
+        u"""存档的 name 宽度超过可用空间时取可用空间, 不把别的列挤出去。"""
+        root, win, tree = self._build({"name": 5000}, 722)
+        try:
+            others = sum(int(tree.column(c, "width"))
+                         for c in tree.cget("columns") if c != "name")
+            room = tree.winfo_width() - 4 - others
+            got = int(tree.column("name", "width"))
+            self.assertLessEqual(
+                got, room,
+                "name 占 %d 超过可用 %d: 别的列被挤出视口" % (got, room))
+        finally:
+            root.destroy()
+
+    def test_no_column_stretches(self):
+        u"""没有列 stretch —— stretch 列的 width 会被容器改写, 存档失效。"""
+        root, win, tree = self._build({"name": 400}, 1040)
+        try:
+            for cid in tree.cget("columns"):
+                self.assertEqual(
+                    int(tree.column(cid, "stretch")), 0,
+                    "%s 列仍然 stretch: 它的 width 会被容器改写, "
+                    "存档的列宽永远不生效" % cid)
+        finally:
+            root.destroy()
+
+    def test_the_archive_is_clamped_when_read(self):
+        u"""静态 + 函数级: 读档那一步就把越界值夹住, 不放行到布局里。
+
+        真渲染那条能抓到"结果不对", 抓不到"是读档没夹还是收尾削的"。
+        这条钉的是机制: 守恒发生在**读档**时, 收尾那一步只按真实窗宽补刀。
+        """
+        import tkinter as _tk
+        import gpu_tray as gt
+        # _col_width_limits 要量当前字体的像素, 需要一个活的 Tk root
+        # (tkfont.Font(font=...) 没有 root 会抛)。单开一个隐藏的。
+        probe = _tk.Tk()
+        probe.withdraw()
+        try:
+            # 量字体与解析都要活着的 Tk root, 所以放在同一个 root 的
+            # 生命周期里 —— destroy 之后再调, 量不到字体就返回空区间。
+            lo, hi = gt._col_width_limits()
+            self.assertTrue(lo and hi, "列宽区间没算出来")
+            for cid in lo:
+                self.assertLessEqual(lo[cid], hi[cid],
+                                     "%s 的下限 %d 高于上限 %d"
+                                     % (cid, lo[cid], hi[cid]))
+            # 下限必须**来自内容量**: 写成 1 的话固定列能被压成一个像素,
+            # 内容一个字都看不见(实测 all=1 那档)。下限至少要装得下列头。
+            import tkinter.font as _tkfont
+            font = _tkfont.Font(font=gt._FONT_UI)
+            for cid in lo:
+                if cid == "name":
+                    continue
+                header_px = font.measure(gm.COL_LABELS[cid])
+                self.assertGreaterEqual(
+                    lo[cid], header_px,
+                    "%s 的下限 %d 装不下它的列头 %dpx: 固定列被压到"
+                    "看不见内容" % (cid, lo[cid], header_px))
+            # name 的上限必须来自"表格实占减去其余列": 写成 100000 的话
+            # 一个 name=5000 的存档就能把其余七列全推出视口。
+            tree_w = 1040 - 2 * gt._PANEL_PAD - 4
+            others_lo = sum(v for c, v in lo.items() if c != "name")
+            self.assertLessEqual(
+                hi["name"], tree_w - others_lo + 7 * gt._COL_W_DRAG_QUOTA + 1,
+                "name 的上限 %d 不受表格实占约束: 越界存档能把别的列"
+                "推出视口" % hi["name"])
+            # 越界值夹回区间内
+            tree_w = 1040 - 2 * gt._PANEL_PAD - 4
+            w = gt._resolve_col_widths({"name": 5000, "pid": 1},
+                                       tree_w,
+                                       gt._DEFAULT_COL_WIDTHS)
+        finally:
+            probe.destroy()
+        self.assertLessEqual(w["name"], hi["name"],
+                             "name=5000 没被夹回上限")
+        self.assertGreaterEqual(w["pid"], lo["pid"],
+                                "pid=1 没被夹回下限")
+        # 总量守恒
+        base = dict(gt._DEFAULT_COL_WIDTHS)
+        base.update(w)
+        self.assertLessEqual(sum(base.values()), tree_w,
+                             "存档夹完总量仍超过表格实占")
+
+    def test_the_layout_is_clamped_against_the_real_window_width(self):
+        u"""静态: 按**真实**树宽现算 name 宽度这条机制不许消失。
+
+        读档时守的是默认窗宽(1040)的账, 而用户可能开着 650 宽的窗 —— 那一档
+        实测会漏: all=5000 在 650 宽下 pref 出视口。按真实树宽补刀才补得上。
+
+        §191 把这段搬进了模块级的 `_fit_name_column`(因为它还得在窗口
+        尺寸变化时重跑), 所以这里查的是那个 helper 而不是 `_panel_build`。
+        """
+        import gpu_tray as gt
+        body = inspect.getsource(gt._fit_name_column)
+        self.assertIn("tree.winfo_width()", body,
+                      "不再按真实树宽算 name 的可用空间")
+        self.assertIn("budget", body,
+                      "不再按真实树宽给其余列守恒")
+        self.assertIn('tree.column("name", width=width)', body,
+                      "name 列宽度不再现算")
+        # 而且建窗处必须真的调它, 还要绑上 <Configure>(§191: 窗口被拖窄
+        # 之后要重算, 否则七列被推出视口)。
+        pbody = inspect.getsource(gt.TrayApp._panel_build)
+        self.assertIn("_fit_name_column(tree, cols", pbody,
+                      "建窗时不再按真实树宽算 name 列")
+        self.assertIn('tree.bind("<Configure>"', pbody,
+                      "窗口尺寸变化时不再重算 name 列: 用户把面板拖窄, "
+                      "七列会被推出视口(实测 650 宽下 pid..pref 全部出界)")
+
+
+class TreeColumnWidthsFitTheirContent(unittest.TestCase):
+    u"""表格列宽必须按内容量出来, 且余量只给进程名那一列(§189)。
+
+    改前默认宽度是一个裸字典 `{"name":180, "pid":55, ..., "pref":160}`,
+    没有任何守卫, 也没按内容量过。真渲染实测两处错配:
+
+    | 列 | 改前默认 | 列头 px | 内容上界 px | 真正需要 |
+    |---|---|---|---|---|
+    | pref | **160** | 48 | **104**(PREF_HIGH_TEXT) | 116 |
+    | dmem/smem | **75** 各 | 45 | 41(七位整数) | 57 |
+    | pid | 55 | 18 | 41(七位) | 53 |
+    | gpu/igpu/dgpu | 55 各 | 34 | 36("100.0%") | 48 |
+    | name | 180 | 24 | 无上限(长进程名) | 剩下的全部 |
+
+    `pref` 白占 44px, 而它多数行还是**空字符串**(只有设过独显首选项的进程
+    才有字); 两个显存列各白占 18px。与此同时长进程名(实测 232px)在
+    1040/900/722/650 四档窗宽下**全部被裁**。
+
+    还有第二层: ttk 的 `stretch` 默认**每一列都是 True**, 窗口拉宽时余量
+    按当前列宽按比例摊给所有列 —— 内容宽度恒定的 pid/百分比/显存跟着一起
+    变胖, 而真正需要空间的 name 只分到其中一份。改前 1040 宽窗下 name 只有
+    218px。固定列 `stretch=False` 之后它们一像素不缩不涨, 余量全归 name
+    (实测 593/453/275/203)。
+
+    与仓库既有取舍一致: 真 Tk 渲染 + 静态源码钉, 不引入外部依赖。
+    """
+
+    def _build(self, width=1040, name="proc.exe"):
+        u"""真建一次面板并刷出一行, 返回 (root, win, tree)。
+
+        快照要用 *_by_pid 字典(_refresh_tree 读的是那个, 不是 procs 列表);
+        object.__new__ 绕过 __init__, _name_cache / _pref_cache 得自己补,
+        否则 _safe_refresh 静默吞掉 AttributeError, 一行都刷不出来。
+        """
+        import json as _json
+        import tkinter as _tk
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p189_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "config.json")
+        with io.open(cfg, "w", encoding="utf-8") as fh:
+            _json.dump({"threshold_percent": 40}, fh)
+        root = _tk.Tk()
+        root.withdraw()
+        saved = (gt._FONT_UI, gt._UI_FILE, gt.pid_to_name)
+        try:
+            gt._rebuild_fonts()
+            gt._apply_fluent_theme()
+            gt.pid_to_name = lambda p: (name, "C:/dir/" + name)
+            snap = {"ts": 0, "pid_names": {123456: name},
+                    "util_by_pid": {123456: 5.0},
+                    "gpu_all_by_pid": {123456: 100.0},
+                    "dgpu_util_by_pid": {123456: 100.0},
+                    "shared_by_pid": {123456: 64 * 1048576},
+                    "dedicated_by_pid": {123456: 128 * 1048576},
+                    "summary": {}, "totals": {}, "conn": {}, "policy": {},
+                    "disk": {}, "gpuinfo": {}, "session": {}, "history": []}
+            app = object.__new__(gt.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app.panel_open = False
+            app.lock = threading.Lock()
+            app._last_render_sig = None
+            app.config_path = cfg
+            app.sort_state = {"col": "auto", "desc": True}
+            app.snapshot = snap
+            app.filter_text = ""
+            app._name_cache = {}
+            app._name_ts = 0.0
+            app._pref_cache = {}
+            app._pref_ts = 0.0
+            gt._UI_FILE = os.path.join(tmp, "panel_ui.json")
+            # 先设窗宽，再建面板：name 列宽依窗宽而定（stretch=False），
+            # 必须在 _panel_build 里按真实窗宽算一次，否则窄窗下 name
+            # 仍按 1040 的宽度固定，固定列 + name 就会超出表格实占。
+            root.geometry("%dx%d" % (width, gt._PANEL_MIN_H))
+            for _ in range(10):
+                root.update_idletasks()
+            app._panel_build()
+            wins = [w for w in root.winfo_children()
+                    if isinstance(w, _tk.Toplevel)]
+            self.assertTrue(wins, "面板没建出来, 后面全是空转")
+            win = wins[-1]
+            for _ in range(10):
+                root.update_idletasks()
+            root.update()
+            tree = next(c for c in win.pack_slaves()
+                        if c.winfo_class() == "Treeview")
+            self.assertTrue(tree.get_children(),
+                            "表格一行都没刷出来, 列宽断言全是空转")
+            return root, win, tree
+        finally:
+            gt._FONT_UI, gt._UI_FILE, gt.pid_to_name = saved
+
+    def test_every_fixed_column_fits_its_header_and_content(self):
+        u"""每个固定列都装得下自己的列头与最宽可能内容。"""
+        import tkinter.font as _tkfont
+        import gpu_tray as gt
+        root, win, tree = self._build()
+        try:
+            font = _tkfont.Font(font=gt._FONT_UI)
+            widest = {"pid": "1234567", "gpu": "100.0%", "igpu": "100.0%",
+                      "dgpu": "100.0%", "dmem": "1048576", "smem": "1048576",
+                      "pref": gm.PREF_HIGH_TEXT}
+            for cid, sample in widest.items():
+                want = max(font.measure(gm.COL_LABELS[cid]),
+                           font.measure(sample))
+                got = tree.column(cid, "width")
+                self.assertGreater(
+                    got, want,
+                    "%s 列宽 %d 装不下所需 %d(列头 %r / 内容 %r)"
+                    % (cid, got, want, gm.COL_LABELS[cid], sample))
+        finally:
+            root.destroy()
+
+    def test_no_column_stretches(self):
+        u"""所有列都不 stretch —— stretch=True 的列会被容器改写 width,
+        存档的 name 宽度就永远不生效。"""
+        import gpu_tray as gt
+        root, win, tree = self._build()
+        try:
+            for cid in tree.cget("columns"):
+                self.assertEqual(
+                    int(tree.column(cid, "stretch")), 0,
+                    "%s 列仍然 stretch: 它的 width 会被容器改写, "
+                    "存档的 name 宽度就永远不生效" % cid)
+        finally:
+            root.destroy()
+
+
+    def test_fixed_columns_do_not_move_when_the_window_resizes(self):
+        u"""真渲染: 四档窗宽下固定列一像素不动, 差额全进 name。"""
+        import gpu_tray as gt
+        seen = {}
+        for width in (1040, 900, 722, 650):
+            root, win, tree = self._build(width)
+            try:
+                cols = tree.cget("columns")
+                ws = {c: tree.column(c, "width") for c in cols}
+                fixed = {c: w for c, w in ws.items() if c != "name"}
+                if seen:
+                    self.assertEqual(
+                        fixed, seen,
+                        "%d 宽窗下固定列宽变了: %r != %r"
+                        % (width, fixed, seen))
+                else:
+                    seen = fixed
+                self.assertEqual(
+                    fixed, seen,
+                    "%d 宽窗下固定列宽变了: %r != %r"
+                    % (width, fixed, seen))
+                # name 列吃掉全部剩余空间，固定列和 name 的总和不得超过
+                # 表格实占（减 ttk 的 4px 边框）。
+                self.assertLessEqual(
+                    sum(ws.values()), tree.winfo_width() - 4,
+                    "%d 宽窗下列宽合计 %d 超过表格实占 %d"
+                    % (width, sum(ws.values()), tree.winfo_width() - 4))
+            finally:
+                root.destroy()
+
+    def test_a_long_process_name_fits_at_the_default_width(self):
+        u"""长进程名在默认窗宽下必须完整显示 —— 这是本轮的用户可见结果。"""
+        import tkinter.font as _tkfont
+        import gpu_tray as gt
+        long_name = "SomeVeryLongApplicationProcessName.exe"
+        root, win, tree = self._build(1040, long_name)
+        try:
+            font = _tkfont.Font(font=gt._FONT_UI)
+            need = font.measure(long_name)
+            got = tree.column("name", "width")
+            self.assertGreaterEqual(
+                got, need,
+                "默认窗宽下 name 列 %dpx 装不下 %dpx 的进程名 %r"
+                % (got, need, long_name))
+        finally:
+            root.destroy()
+
+    def test_the_name_column_is_left_aligned(self):
+        u"""进程名左对齐: 居中会让长短名字首字母参差, 扫一列名字眼睛要跳。"""
+        root, win, tree = self._build()
+        try:
+            self.assertEqual(str(tree.column("name", "anchor")), "w",
+                             "name 列不是左对齐")
+            for cid in tree.cget("columns"):
+                if cid != "name":
+                    self.assertEqual(
+                        str(tree.column(cid, "anchor")), "center",
+                        "%s 列不是居中: 数字列居中才便于逐位比对" % cid)
+        finally:
+            root.destroy()
+
+    def test_the_widths_come_from_named_constants(self):
+        u"""静态: 默认宽度表不许再写裸数字。"""
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        self.assertIn("defaults = dict(_DEFAULT_COL_WIDTHS)", body,
+                      "列宽默认表又写回裸数字了")
+        import inspect as _inspect
+        src = _inspect.getsource(gt)
+        for const in ("_COL_W_PID", "_COL_W_PCT", "_COL_W_MEM", "_COL_W_PREF"):
+            self.assertTrue(hasattr(gt, const), "%s 常量不见了" % const)
+            self.assertIn(const, src,
+                          "%s 没有出现在 gpu_tray.py 里" % const)
+        self.assertIn('stretch=False', body,
+                      "不再只有 name 列 stretch")
+
+    def test_no_fixed_column_hoards_space(self):
+        u"""每个固定列都不许比"所需 + 留白上限"更宽 —— 囤的地该给进程名。
+
+        只有 pref 那条上界守卫是不够的: 显存列退回 75(所需 45)时它照样绿,
+        而那是本轮修掉的同一处浪费。这条把上界推广到**所有**固定列。
+
+        留白上限取 _COL_PAD_X 的两倍: 左右各一份的宽松上界。超过它就不是
+        "留白", 是在替一个内容宽度恒定的列囤地, 而那些像素 name 永远缺。
+        """
+        import tkinter.font as _tkfont
+        import gpu_tray as gt
+        root, win, tree = self._build()
+        try:
+            font = _tkfont.Font(font=gt._FONT_UI)
+            widest = {"pid": "1234567", "gpu": "100.0%", "igpu": "100.0%",
+                      "dgpu": "100.0%", "dmem": "1048576", "smem": "1048576",
+                      "pref": gm.PREF_HIGH_TEXT}
+            cap = 2 * gt._COL_PAD_X
+            for cid, sample in widest.items():
+                need = max(font.measure(gm.COL_LABELS[cid]),
+                           font.measure(sample))
+                got = tree.column(cid, "width")
+                self.assertLessEqual(
+                    got, need + cap,
+                    "%s 列 %dpx 比所需 %dpx 宽出 %dpx(上限 %d): "
+                    "内容宽度恒定的列囤地, 进程名那边永远缺"
+                    % (cid, got, need, got - need, cap))
+        finally:
+            root.destroy()
+
+    def test_the_pref_column_is_not_wider_than_its_only_text(self):
+        u"""pref 列不许比它唯一可能的文案宽出一大截。
+
+        改前 160px vs 文案 104px, 白占 56px —— 而多数行是空的。留白上限
+        取 _COL_PAD_X 的两倍(左右各一份的宽松上界), 超过就是又在囤地。
+        """
+        import tkinter.font as _tkfont
+        import gpu_tray as gt
+        root, win, tree = self._build()
+        try:
+            font = _tkfont.Font(font=gt._FONT_UI)
+            text_px = font.measure(gm.PREF_HIGH_TEXT)
+            got = tree.column("pref", "width")
+            self.assertLessEqual(
+                got, text_px + 2 * gt._COL_PAD_X,
+                "pref 列 %dpx 比文案 %dpx 宽出 %dpx: 多数行是空的, "
+                "这些像素该给进程名"
+                % (got, text_px, got - text_px))
+        finally:
+            root.destroy()
+
+
+class PanelFloorFollowsTheDpiScaling(unittest.TestCase):
+    u"""面板保底高度必须跟着当前 DPI 缩放走, 不许写死默认档的账面(§188)。
+
+    `_PANEL_MIN_H = 680` 是**默认缩放**下按各块请求高加出来的账面。而
+    `tk scaling` 一变, 卡片/筛选栏/表头的请求高就跟着变, 680 就不够了 ——
+    pack 从后声明的区块身上扣, 状态区首当其冲。真渲染实测(改前):
+
+    | tk scaling | 状态区实占/请求 | 第二行 Label 实占/请求 |
+    |---|---|---|
+    | 1.335(本机 133%) | 52/52 | 22/22 |
+    | 1.501(150%) | 52/52 | 22/22 |
+    | **1.748(175%)** | **49/52** | **19/22** |
+    | **2.000(200%)** | **42/52** | **12/22** |
+    | **2.497(250%)** | **28/52** | **1/22** |
+
+    175% / 200% 是 Windows 笔记本的常见档位, 不是构造场景。第二行
+    "本次启动: 采样 N 轮 / 命中 M 次 / 迁移 K 个"是用户判断监控到底有没有
+    在干活的唯一依据 —— 250% 下它只剩 1px, 等于没有。
+
+    与 §14391ee 记的 630 那一档是同一个症状(状态区被压 48/52, 第二行下半截
+    被切), 只是触发条件从"保底数字写小了"换成"缩放把内容放大了"。
+
+    修法与两个对话框同源(§184/§187): 建窗收尾按 reqheight 现算一遍。
+    但面板**只涨不收** —— 它可以拖大, 用户摆的尺寸算数; 也不越过 §182
+    那道屏幕上界(宁可少几行表格, 不把底部搬出屏幕)。
+
+    注意本类**不复用** PanelBlockGapBeatsTableRowGap._build: 那个 helper
+    在建窗之后又 `win.geometry("1040x_PANEL_MIN_H")` 覆盖一次, 正好把现算
+    的结果抹掉 —— 拿它量这件事永远是绿的。
+    """
+
+    def _build(self, scaling=None):
+        u"""真建一次面板, **不覆盖**源码设好的 geometry。"""
+        import json as _json
+        import tkinter as _tk
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p188_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "config.json")
+        with io.open(cfg, "w", encoding="utf-8") as fh:
+            _json.dump({"threshold_percent": 40}, fh)
+        root = _tk.Tk()
+        root.withdraw()
+        saved = (gt._FONT_UI, gt._UI_FILE, root.tk.call("tk", "scaling"))
+        try:
+            gt._rebuild_fonts()
+            if scaling is not None:
+                root.tk.call("tk", "scaling", scaling)
+            procs = [{"pid": 1000 + i, "name": "proc%02d.exe" % i,
+                      "igpu": 5.0, "dgpu": 20.0, "igpu_mem": 1048576,
+                      "dgpu_mem": 64 * 1048576, "smem": 8 * 1048576,
+                      "pref": 0, "adapter": "", "engine": ""}
+                     for i in range(12)]
+            app = object.__new__(gt.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app.panel_open = False
+            app.lock = threading.Lock()
+            app._last_render_sig = None
+            app.config_path = cfg
+            app.sort_state = {"col": "auto", "desc": True}
+            app.snapshot = {"ts": 0, "procs": procs, "summary": {},
+                            "totals": {}, "conn": {}, "policy": {},
+                            "disk": {}, "gpuinfo": {}, "session": {}}
+            gt._UI_FILE = os.path.join(tmp, "panel_ui.json")
+            app._panel_build()
+            wins = [w for w in root.winfo_children()
+                    if isinstance(w, _tk.Toplevel)]
+            self.assertTrue(wins, "面板没建出来, 后面全是空转")
+            win = wins[-1]
+            for _ in range(10):
+                root.update_idletasks()
+            root.update()
+            return root, win
+        finally:
+            gt._FONT_UI, gt._UI_FILE = saved[0], saved[1]
+            try:
+                root.tk.call("tk", "scaling", saved[2])
+            except Exception:
+                pass
+
+    def test_no_block_is_squeezed_at_any_scaling(self):
+        u"""五档缩放下, 每个区块都不许被 pack 压扁。"""
+        for scaling in (1.0, 1.25, 1.5, 2.0, 2.5):
+            root, win = self._build(scaling)
+            try:
+                for c in win.pack_slaves():
+                    self.assertGreaterEqual(
+                        c.winfo_height(), c.winfo_reqheight(),
+                        "scaling=%.2f 下 %s 被压扁: 实占 %d < 请求 %d"
+                        % (scaling, c.winfo_class(), c.winfo_height(),
+                           c.winfo_reqheight()))
+            finally:
+                root.destroy()
+
+    def test_both_status_lines_stay_full_height(self):
+        u"""状态区那两行灰字在高 DPI 下也必须是完整高度。
+
+        区块整体没被压不等于里面没被裁: Frame 锁了高度, 里面的 Label
+        仍可能被 pack 压。这一条直接量到 Label 上 —— 用户看不见的是字,
+        不是框。
+        """
+        import gpu_tray as gt
+        for scaling in (1.0, 1.5, 1.75, 2.0, 2.5):
+            root, win = self._build(scaling)
+            try:
+                bottom = win.pack_slaves()[-1]
+                labs = bottom.pack_slaves()
+                self.assertEqual(len(labs), 2,
+                                 "状态区不是两行, 这条用例的前提变了")
+                for idx, lab in enumerate(labs):
+                    self.assertEqual(
+                        lab.winfo_height(), lab.winfo_reqheight(),
+                        "scaling=%.2f 下状态区第 %d 行被裁: 实占 %d < "
+                        "请求 %d(那行是用户判断监控有没有在干活的依据)"
+                        % (scaling, idx + 1, lab.winfo_height(),
+                           lab.winfo_reqheight()))
+                # 框高不许小于账面(低 DPI 下就是 52), 高 DPI 下按内容
+                # 长 —— 钉死 == _STATUS_H 是错的, 那正是本轮修的东西。
+                self.assertGreaterEqual(
+                    bottom.winfo_height(), gt._STATUS_H,
+                    "scaling=%.2f 下状态区高度 %d < _STATUS_H=%d"
+                    % (scaling, bottom.winfo_height(), gt._STATUS_H))
+                need = sum(lab.winfo_reqheight() for lab in labs) \
+                    + gt._STATUS_LINE_GAP + gt._STATUS_BOTTOM_PAD
+                self.assertGreaterEqual(
+                    bottom.winfo_height(), need,
+                    "scaling=%.2f 下状态区框高 %d 装不下两行所需的 %d"
+                    % (scaling, bottom.winfo_height(), need))
+            finally:
+                root.destroy()
+
+    def test_the_floor_grows_past_the_static_budget(self):
+        u"""高 DPI 下窗高必须真的超过写死的 _PANEL_MIN_H。
+
+        没有这条, 有人把现算改成"永远设成 _PANEL_MIN_H"也能让上面两条
+        在低 DPI 下绿 —— 而高 DPI 那几档才是本轮修的东西。
+        """
+        import gpu_tray as gt
+        root, win = self._build(2.5)
+        try:
+            self.assertGreater(
+                win.winfo_height(), gt._PANEL_MIN_H,
+                "250%% 缩放下窗高仍是 %d(== _PANEL_MIN_H): 保底没有跟着"
+                "内容涨" % win.winfo_height())
+            self.assertGreaterEqual(win.winfo_height(),
+                                    win.winfo_reqheight())
+        finally:
+            root.destroy()
+
+    def test_the_panel_recomputes_its_floor_in_code(self):
+        u"""静态: 建窗收尾必须有按 reqheight 提升保底的循环。"""
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        tail = body[body.find('root.protocol("WM_DELETE_WINDOW", on_close)'):]
+        self.assertIn("winfo_reqheight()", tail,
+                      "面板不再按内容现算保底高度: 高 DPI 下状态区会被裁")
+        self.assertIn("_PANEL_TASKBAR_RESERVE", tail,
+                      "现算没有尊重屏幕上界: 高 DPI 下会把底部顶出屏幕")
+
+    def test_the_recompute_respects_the_screen_ceiling(self):
+        u"""现算不许把窗口顶过 §182 那道屏幕上界。
+
+        高 DPI 下内容可以比屏幕还高(250% 时账面 800+), 无条件按 reqheight
+        设窗高的话, 底部状态区又被搬到屏幕外 —— 与本轮修的症状一模一样,
+        只是从"被 pack 压扁"换成"开在视口外"。两条规矩必须同时成立:
+        装得下内容, 且整窗在屏内。
+
+        真渲染 + 静态双钉: 静态那条抓"有人把 min() 钳制删了但本机屏幕
+        恰好够高"; 真渲染那条量实际结果。
+        """
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        tail = body[body.find("need = -1"):]
+        self.assertIn("_ceil = _sh - _PANEL_TASKBAR_RESERVE", tail,
+                      "现算没有算屏幕上界")
+        self.assertIn("_new = min(got, max(_ceil, _PANEL_MIN_H))", tail,
+                      "现算没有把新窗高钳到屏幕上界: 高 DPI 下底部会开在"
+                      "屏幕外(§182)")
+        for scaling in (2.0, 2.5):
+            root, win = self._build(scaling)
+            try:
+                _sw, _sh = gt._screen_size(root)
+                ceiling = max(_sh - gt._PANEL_TASKBAR_RESERVE,
+                              gt._PANEL_MIN_H)
+                self.assertLessEqual(
+                    win.winfo_height(), ceiling,
+                    "scaling=%.2f 下窗高 %d 越过屏幕上界 %d"
+                    % (scaling, win.winfo_height(), ceiling))
+            finally:
+                root.destroy()
+
+    def test_the_panel_never_shrinks_a_user_sized_window(self):
+        u"""只涨不收: 用户拖大过的窗口不许被现算缩回去。
+
+        面板与两个对话框不同 —— 那两个不可拖, 窗高就该等于内容; 面板
+        可以拖大, 用户摆的尺寸算数。写成无条件 geometry(reqheight) 的话,
+        每次开面板都把用户拉高的窗口缩回一屏。
+
+        这条只钉源码形状, 不做真渲染: 面板的窗高同时受 §182 那道
+        屏幕上界钳制(屏高 - _PANEL_TASKBAR_RESERVE), 在本机 864 高的
+        屏上"内容 + 200"必然越过上界, 量到的 845 是**钳制**的结果而不是
+        "缩回用户尺寸" —— 拿它当判据会把两条正确的规矩判成互相矛盾。
+        """
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._panel_build)
+        tail = body[body.find("need = -1"):]
+        self.assertIn("if cur and got > cur[1]:", tail,
+                      "面板现算不再是只涨不收: 用户拖大的窗口会被缩回去")
+        self.assertIn("_new > _h", tail,
+                      "提升那一支没有方向判断: 会把窗口往小里设")
+
 
 class PanelBlockGapBeatsTableRowGap(unittest.TestCase):
     u"""面板的区块间隙不许窄于表格自己的视觉行间隙(§177)。
@@ -13987,20 +15523,33 @@ class TrayPanelGeometryGuard(unittest.TestCase):
                                  "保底高度不够装下全部区块")
 
     def test_a_tall_enough_window_keeps_the_height_the_user_chose(self):
-        u"""够高的窗口不许被动手: 用户拉高了是为了看更多行。"""
+        u"""工作区装得下的高度不许被动手: 用户拉高了是为了看更多行。
+
+        "装得下"的上限是屏幕减任务栏保留(_PANEL_TASKBAR_RESERVE, 见
+        TrayPanelHeightCeiling); 这条只钉"没越过上限的不许收"—— 正好等于
+        上限的窗口是高个子的合法极值, 也不许被收。
+        """
         import gpu_tray as gt
-        for text in ("1040x700+10+10", "1200x900+0+0"):
-            self.assertEqual(gt._onscreen_geometry(text, 1512, 949), text,
-                             "%s 够高了还被改, 用户拉的高度不算数" % text)
+        ceiling = 949 - gt._PANEL_TASKBAR_RESERVE
+        self.assertEqual(gt._onscreen_geometry("1040x700+10+10", 1512, 949),
+                         "1040x700+10+10")
+        self.assertEqual(
+            gt._onscreen_geometry("1040x%d+0+0" % ceiling, 1512, 949),
+            "1040x%d+0+0" % ceiling,
+            "正好等于上限的窗口也不许被收")
 
     def test_a_partially_offscreen_window_is_kept(self):
-        """往左探出半截是用户自己摆的, 标题栏还看得见就不该动它。"""
+        """往左探出半截是用户自己摆的, 整个窗装得下就不该动它。
+
+        底部越界的那半边归 TrayPanelHeightCeiling 管: 保底高度 680 在 720
+        的屏上放不到 y=100, 那条会把 y 收回 0。这里换成装得下的屏幕。
+        """
         import gpu_tray as gt
         floor = gt._PANEL_MIN_H
-        self.assertEqual(gt._onscreen_geometry("1020x360-50+100", 1280, 720),
+        self.assertEqual(gt._onscreen_geometry("1020x360-50+100", 1512, 949),
                          "1020x%d-50+100" % floor)
-        self.assertEqual(gt._onscreen_geometry("1020x360+100+650", 1280, 720),
-                         "1020x%d+100+650" % floor)
+        self.assertEqual(gt._onscreen_geometry("1020x360+100+150", 1512, 949),
+                         "1020x%d+100+150" % floor)
 
     def test_a_window_that_cannot_report_its_screen_is_not_fatal(self):
         """拿不到桌面尺寸只是少一层保险, 不许让面板打不开。
@@ -14064,6 +15613,62 @@ class TrayPanelGeometryGuard(unittest.TestCase):
         self.assertNotIn('root.geometry(ui.get("geometry"', body,
                            "直接把 ui 里的 geometry 喂给 Tcl 了")
         self.assertIn("_screen_size(", body, "越界判定要知道桌面尺寸")
+
+
+class TrayPanelHeightCeiling(unittest.TestCase):
+    """窗口比"屏幕减任务栏保留"还高时, 趋势图和状态行整块在屏幕外。
+
+    保底高度(_PANEL_MIN_H)只管"太矮挤爆内容"一个方向; 现网实例的
+    panel_ui.json 存的是 1636x1050, 屏只有 1707x960 —— 之后每次开面板,
+    趋势图和底部两行状态都在屏幕外, 用户看到的是"面板少了一半"。和矮窗口
+    被 pack 压扁是同一种毛病、另一个方向, 所以上限也归 _onscreen_geometry
+    一道管。
+    """
+
+    def test_a_window_taller_than_the_work_area_is_clamped(self):
+        """现网存档原样: 1636x1050 在 1707x960 的屏上。"""
+        import gpu_tray as gt
+        got = gt._onscreen_geometry("1636x1050+271+271", 1707, 960)
+        # 1050 -> 880(960-80); 271+880 越过屏底 -> y 收回 0; 宽 1636 在
+        # 1707 的屏上右边只放得下 71px, x 跟着收。
+        self.assertEqual(got, "1636x880+71+0")
+
+    def test_a_window_that_fits_the_work_area_is_untouched(self):
+        import gpu_tray as gt
+        ceiling = 960 - gt._PANEL_TASKBAR_RESERVE
+        for txt in ("1040x700+10+10", "1040x%d+0+0" % ceiling):
+            self.assertEqual(gt._onscreen_geometry(txt, 1707, 960), txt)
+
+    def test_the_floor_beats_the_ceiling_on_a_short_screen(self):
+        """屏幕比保底高度还矮时不收: 内容被挤掉比底部压任务栏严重。"""
+        import gpu_tray as gt
+        got = gt._onscreen_geometry("1040x300+0+0", 1280, 720)
+        self.assertEqual(got, "1040x%d+0+0" % gt._PANEL_MIN_H)
+
+    def test_a_window_below_the_bottom_edge_is_pulled_up(self):
+        """y 贴着屏底时只收高度不收位置, 底部照样溢出 —— 位置跟着收。"""
+        import gpu_tray as gt
+        got = gt._onscreen_geometry("1020x360-50+100", 1280, 720)
+        self.assertEqual(got, "1020x%d-50+0" % gt._PANEL_MIN_H)
+
+    def test_pulling_up_never_hides_the_title_bar(self):
+        """屏幕装不下整个窗口时保留 y >= 0: 顶部被顶出屏幕更糟。"""
+        import gpu_tray as gt
+        got = gt._onscreen_geometry("1020x360+100+650", 1280, 720)
+        self.assertEqual(got, "1020x%d+100+0" % gt._PANEL_MIN_H)
+
+    def test_a_window_wider_than_the_screen_is_clamped(self):
+        """宽过虚拟屏就收到虚拟屏; x 跟着收, 右边不留任务栏。"""
+        import gpu_tray as gt
+        self.assertEqual(gt._onscreen_geometry("2000x700+0+0", 1512, 949),
+                         "1512x700+0+0")
+        self.assertEqual(gt._onscreen_geometry("1600x700+100+0", 1512, 949),
+                         "1512x700+0+0")
+
+    def test_the_reserve_is_nailed_down_in_code(self):
+        """保留量 80 = 48px 任务栏 + 32px 余量(本机 SPI_GETWORKAREA 实测)。"""
+        import gpu_tray as gt
+        self.assertEqual(gt._PANEL_TASKBAR_RESERVE, 80)
 
 
 class TrayPanelBuildFailureIsLoud(unittest.TestCase):
@@ -14857,6 +16462,102 @@ class HostileNamesInPanel(unittest.TestCase):
         `title="..."` / `value="..."` 这类属性, 就得先来这里加 " 和 '。
         """
         self.assertEqual(gm._html_escape('a"b\'c'), 'a"b\'c')
+
+
+class TrayPollRateMenu(unittest.TestCase):
+    """托盘采样率菜单(AIDA64 Poll Rate 启示, §183)。
+
+    AIDA64 的实时监测窗各有一条 Poll Rate 菜单(100~500 msec 五档随点随换):
+    常驻监控程序把"采样多快"当用户当场能拧的旋钮。我们这边 interval_seconds
+    虽然能热重载(cmd_monitor 每轮查 mtime), 但改它要手开 config.json。菜单
+    只做一件事: 把预设写进 config.json, 剩下交给已有的热重载。
+    """
+
+    def setUp(self):
+        import gpu_tray
+        self.tray = gpu_tray
+        self.dir = tempfile.mkdtemp(prefix="gpumig-rate-")
+        self.path = os.path.join(self.dir, "config.json")
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"threshold_percent": 20.0,
+                       "interval_seconds": 5,
+                       "ignore_processes": ["old.exe"]}, f)
+        self.app = object.__new__(gpu_tray.TrayApp)
+        self.app.config_path = self.path
+        self.app.paused = False
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _rate_items(self):
+        """菜单里带选中态的项就是采样率那几项(别的项 checked 是 None)。"""
+        return [it for it in self.app._build_menu().items
+                if it.checked is not None]
+
+    def test_every_preset_gets_one_radio_item(self):
+        items = self._rate_items()
+        self.assertEqual([it.text for it in items],
+                         [self.tray._rate_label_text(s)
+                          for s in self.tray._POLL_RATES])
+        for it in items:
+            # it.radio 是公共属性(会求值); it._radio 是包装后的
+            # callable, 对函数对象 assertTrue 恒真, 什么都咬不住。
+            self.assertTrue(it.radio, "采样率是单选, 不是复选框")
+
+    def test_only_the_current_rate_is_checked(self):
+        self.app._apply_rate(2)
+        marks = [it.checked for it in self._rate_items()]
+        self.assertEqual(marks, [False, True, False, False])
+
+    def test_clicking_an_item_writes_that_rate(self):
+        """点菜单项 -> config.json; 别的键不许被顺手重写。"""
+        for it in self._rate_items():
+            it(None)
+            cfg = gm.read_json_dict(self.path)
+            self.assertEqual(cfg["interval_seconds"],
+                             float(it.text.split()[0]))
+            self.assertEqual(cfg["threshold_percent"], 20.0)
+            self.assertEqual(cfg["ignore_processes"], ["old.exe"])
+
+    def test_menu_header_reads_back_what_was_written(self):
+        self.app._apply_rate(10)
+        self.assertEqual(self.app._rate_text(), "10 秒")
+
+    def test_rate_switch_creates_a_missing_config(self):
+        os.remove(self.path)
+        self.app._apply_rate(1)
+        self.assertEqual(gm.read_json_dict(self.path)["interval_seconds"], 1)
+
+    def test_rate_switch_does_not_clobber_a_corrupt_config(self):
+        broken = '{"threshold_percent": 20.0, "interval_seconds": '
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write(broken)
+        self.app._apply_rate(1)
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), broken)
+
+    def test_every_preset_is_inside_the_legal_interval_range(self):
+        """预设落在 _NUMBER_RULES 的区间外的话, 写了也会被 load_config 改掉。"""
+        lo, hi, _int = gm._NUMBER_RULES["interval_seconds"]
+        for secs in self.tray._POLL_RATES:
+            self.assertTrue(lo <= secs <= hi,
+                            "%r 不在 %r..%r" % (secs, lo, hi))
+
+    def test_the_menu_is_wired_into_the_icon(self):
+        import inspect
+        body = inspect.getsource(self.tray.TrayApp.__init__)
+        self.assertIn("menu=self._build_menu()", body,
+                      "图标没用 _build_menu, 菜单就单测不到")
+
+    def test_the_settings_window_refreshes_the_tray_menu(self):
+        """设置窗改 interval_seconds 后, 托盘菜单的选中点要跟着重建。
+
+        pystray 的菜单是右键时才建的; 设置窗走另一条路改了配置, 不主动
+        update_menu 的话勾号还停在旧率上。
+        """
+        import inspect
+        body = inspect.getsource(self.tray.TrayApp._settings_build)
+        self.assertIn("update_menu()", body)
 
 
 if __name__ == "__main__":
