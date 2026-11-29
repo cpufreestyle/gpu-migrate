@@ -531,6 +531,30 @@ python gpu_monitor.py --unset-all
   新类 `ProcessNamesGetAnEllipsisInsteadOfBeingCut` 11 条 + `ProcessNamesFollowTheColumnWhenTheWindowShrinks`
   2 条 + `ExcludingAProcessWritesItsRealName` 3 条 + `HeaderTipsDoNotHijackDataRows` 4 条 +
   `ResizingDoesNotReclipOnEveryConfigure` 2 条; 变异验证 9 条全红。
+- **面板高度的上限拿「屏幕高 − 固定 80px」估, 两个方向都错(§193)**: `_PANEL_TASKBAR_RESERVE = 80`
+  是照 48px 任务栏 + 32px 余量定的。但任务栏高度本身随 DPI 变(本机 120dpi 下 60px, 175% 下约
+  84px), 任何写死的「屏幕高 − N」都会在某个缩放下错。实测四档:
+
+  | 任务栏 | 固定预留算出的上限 | 真实工作区底 | 差 |
+  |---|---|---|---|
+  | 60px(本机 120dpi) | 1000 | 1020 | 少 20px(白矮一截) |
+  | 48px(800×600 小屏) | 520 | 552 | 少 32px |
+  | 96px(平板模式) | 1000 | 984 | 多 16px(压任务栏) |
+  | 120px(超大图标) | 1000 | 960 | 多 40px |
+
+  少算的那一截是白白矮一截(用户本可以多看两行表格), 多算的就是趋势图和底部两行状态被
+  任务栏盖住 —— 正是 §182 要修的那个症状。现在 `_screen_work_area()` 走 `SPI_GETWORKAREA`
+  拿系统算好的真实工作区, `_panel_ceiling()` / `_panel_top()` 用它定上下界, 固定预留退成
+  「取不到工作区时」的兜底值。顺带补了**上边界**: 原来只收下界, 任务栏停屏幕顶部时窗口
+  y=0 会压住它; 现在上界取工作区的 top。
+  还有一处尺度陷阱必须处理: `SPI_GETWORKAREA` 给的是物理像素, Tk 的 `winfo_screenheight`
+  给的是它自己的像素。进程若真在第一个 Tk 窗口之前声明了每显示器 DPI 感知(`run_tray` 就是
+  这么做的), 两者相等; 但声明晚一步被拒时 Tk 屏高会小于物理屏高 —— 实测差 0.8 倍时,
+  1020 的上限被当成 1020 塞进只有 864 高的 Tk 世界。所以 `_work_area_in_tk()` 按
+  「传入屏高 / 物理屏高」换算一次, 1px 以内不换(免得缩放取整来回抖)。
+  真机(1920×1080、任务栏 60px): 上限 1000 → **1020**, 面板底 767 < 1020。新类
+  `PanelStopsAtTheRealWorkArea` 10 条; 变异验证 6 条全红; 老的 `TrayPanelHeightCeiling`
+  全套改成显式替身工作区(不再跟着跑测试的机器变)。
 - **监控循环单轮异常不再杀死整个程序**: 采样循环 `cmd_monitor` 以前只在 `collect_gpu_sample` 外面接了 `OSError`＋聚合 / 进程名 / 注册表回读 / NVML 温度 / 迁移 / 面板回调任意一步抛个非 `OSError`（ctypes `ArgumentError`、解码错、回调里的 bug……），就会一路冒到托盘的 `_monitor_thread`，进而 `self.stop=True` 把**整个托盘退掉** —— `--noconsole` 下用户只看到“程序一直崩溃 / 图标没了”，而日志里连一行原因都没有（托盘那条路径以前只在异常时才写 `tray_error.log`，而进程若被 C 级段错故障拷死连这个文件都不会有）。现在整段循环兜底：一轮里任何 `Exception` 都把 traceback 同时写进 `gpu_monitor.log` 和永远落盘的 `gpu_monitor_error.log`，睡够一个周期再接着跑，宁可少采一帧也不让监控停摆（`KeyboardInterrupt` / `SystemExit` 仍照常退出，不误吞）。真正的 C 级访问冲突（`0xc0000005`）能不能被 Python 接住，取决于**被调方**内部有没有 SEH，不取决于 Python：`install_fault_dump()` 装的 faulthandler 挂的是**向量化**异常处理器，它在被调方自己的 SEH 之前先跑，所以哪怕冲突被 `nvml` / `kernel32` 内部接住、ctypes 照常返回、Python 一个异常都收不到，`gpu_monitor_crash.log` 里也照样落一条 `Windows fatal exception`。本机实测一个实例连跑 17.5 小时写了 165 条这种转储，五条线程 ID 全程一致、期间没有一次重启 —— **这份文件是原生故障现场记录，不是死亡证明**，判死活要拿它去对 `gpu_monitor.log` 里的“启动监控”行有没有重启（真被内核干掉的进程反而一条都写不出来，那一路才由 2 分钟一次的看门狗兜底）。现在这个文件**新建**时（首次运行或刚滚走）开头会写一行说明，旧文件超过 1MB 先滚成 `gpu_monitor_crash.log.1`，`gpu_monitor_crash.log` / `gpu_monitor_error.log` 也都登记进了 `.gitignore`（有测试从源码扫 `os.path.join(_DIR, "*.log")` 来守这张表，新加日志忘了登记会当场红）。说明只在文件是新建的时候写、绝不往已存在的文件里追加，是因为上一版每实例追加一行会被拿 `subprocess` 真跑脚本的用例打穿——一轮测试就往线上文件插了 3 行；现在有专门一条用例钉住“已存在的 crash log 一个字节都不许多写”。
 - **NVML 抖一下不再把温度读数冲掉, 也不再静默**: 温度块原来是无条件
   `dgpu_temp = t` —— `nvml_gpu_temp()` 失败返回 `None` 时，连上一好读数一起
