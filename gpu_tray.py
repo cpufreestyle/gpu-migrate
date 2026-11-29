@@ -355,6 +355,14 @@ _COL_W_NAME = 180
 # 下限 = 装得下该列的列头与最宽可能内容(见 §189 的样本), 再加 4px 呼吸;
 # 上限 = 表格实占减去其余固定列的下限合计, 保证**每一列都还看得见**。
 _COL_W_MIN_PAD = 4          # 存档列宽的下限余量
+# Treeview 单元格里文字离列左右边界的留白合计(像素)。ttk 的主题把
+# 单元格 padding 藏在 style 里, 没有公开常量, 这里取一个保守值:
+# 少裁 2px 只是名字尾巴少露一点, 多裁 2px 就可能把最后一个字切两半。
+_TREE_CELL_PAD_X = 8
+# 量不出像素时按显示列宽估: 9pt 的 Segoe UI 里一个拉丁列约 7px,
+# 中文(全角)算两列(约 14px)。只用于**退化路径**, 真有 Tk 实例时
+# 一律走 Font.measure 的真值。
+_COL_PX_EST = 7
 
 
 def _col_width_limits():
@@ -913,6 +921,151 @@ def _text_px(text):
         return font.measure(text)
     except Exception:
         return 0
+
+
+def _clip_to_px(text, max_px):
+    """把字符串裁到 max_px 像素宽, 裁不动的地方用省略号收尾。
+
+    §189 把列宽按内容量重排之后, 长进程名(实测 232px)在 1040/900/722/650
+    四档窗宽下**全部被裁** —— 列宽本身是够的(所有列都在视口内, §191),
+    裁的是**文字**: Treeview 不做省略, 装不下的尾巴直接画到单元格外面,
+    于是它要么被下一列的数字盖住, 要么干脆不见 —— 用户看到的进程名是
+    半个, 却查不出是哪半个。
+
+    Tk 的 Treeview 没有 text-overflow 这类东西, 省略号只能自己拼。
+    这里按像素量, 不按字符数: 中文一个字两个列宽, 拉丁一个(见
+    _ellipsize_disp 的同一把尺), 拿字符数裁会差一倍。
+
+    量不出来时(没有 Tk 实例)返回原文 —— 宁可多画一截, 也不能把整列
+    名字清空。
+    """
+    if not text:
+        return text
+    if max_px <= 0:
+        return ""
+    text_px = _text_px(text)
+    if text_px:
+        # 量得出来: 按像素裁。
+        if text_px <= max_px:
+            return text
+    else:
+        # 量不出来(没有 Tk 实例): 走按显示列宽估的退化路径。
+        # 这一步也得先判"装不装得下" —— 否则短名字(装得下的)也会被
+        # 裁上省略号, 反而比不裁更糟。
+        return _clip_to_cols(text, max_px)
+    # 省略号本身占位: 末尾留 3 个 ASCII 点的宽度。
+    ell = "..."
+    ell_px = _text_px(ell)
+    if not ell_px:
+        return _clip_to_cols(text, max_px)
+    budget = max_px - ell_px
+    if budget <= 0:
+        return ell
+    out = ""
+    used = 0
+    for ch in text:
+        w = _text_px(ch)
+        if used + w > budget:
+            break
+        out += ch
+        used += w
+    return out + ell
+
+
+def _clip_to_cols(text, max_px):
+    """量不出像素时按显示列宽裁(中文 2 列, 其余 1 列)。
+
+    这是 _clip_to_px 的退化路径, 只在**没有 Tk 实例**时走(单测替身、
+    导入期)。1 列按 7px 估(9pt 的 Segoe UI 拉丁字母宽约 6~7px),
+    中文 2 列按 14px 估。
+    """
+    import unicodedata
+    ell = "..."
+    # 先判"装不装得下": 装得下就原样返回, 不加省略号 ——
+    # 否则短名字(本来好好的)也会被裁, 反而比不裁更糟。
+    cols = 0
+    for ch in text:
+        if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+            continue
+        cols += 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+    if cols * _COL_PX_EST <= max_px:
+        return text
+    # 省略号占 3 列。
+    budget_cols = max(0, int(max_px // _COL_PX_EST) - 3)
+    if budget_cols <= 0:
+        return ell
+    out = ""
+    used = 0
+    for ch in text:
+        if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+            out += ch
+            continue
+        w = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        if used + w > budget_cols:
+            break
+        out += ch
+        used += w
+    return out + ell
+
+
+def _tree_col_px(tree, col):
+    """某一列的**文字可用**像素宽 (列宽减去单元格内边距)。
+
+    Treeview 的 column width 是整个单元格宽, 文字实际能用的还要减掉
+    主题给的 padding(实测 ttk 的 Treeview 单元格左右各留几像素,
+    减去之后才知道文字在哪儿断)。减不下就当 0 —— 调用方据此"不裁"。
+    """
+    try:
+        width = int(tree.column(col, "width"))
+    except Exception:
+        return 0
+    if width <= 1:
+        return 0
+    # 单元格左右内边距合计。ttk 的 Treeview 没有公开这个数, 取一个
+    # 保守值: 宁可少裁 2 个像素(名字尾巴少露一点), 也不裁过头把
+    # 文字推进下一列的领地。
+    pad = _TREE_CELL_PAD_X
+    avail = width - pad
+    return avail if avail > 0 else 0
+
+
+def _reclip_tree_names(tree, full_names):
+    """按**当前** name 列宽重新裁一遍已插入的行(§192)。
+
+    列宽会随窗口变(§191 的 <Configure>), 而插入时裁过的名字是按
+    **那一刻**的列宽算的: 窗口拖窄之后列宽小了一圈, 行里的名字却
+    还是按老宽度裁出来的结果 —— 装不下, 就画到隔壁列里去, 于是
+    进程名和 PID / GPU% 叠在一起(§192 报的那个症状)。拖宽也一样:
+    名字还是那个短名, 白白浪费一截。
+
+    所以原始名字要留着(按 pid 索引), 列宽一变就重裁一次。
+    问不到列宽就什么都不做(裁不动比裁错好)。
+    """
+    name_px = _tree_col_px(tree, "name")
+    if not name_px:
+        return
+    for iid in tree.get_children():
+        try:
+            vals = tree.item(iid, "values")
+        except Exception:
+            continue
+        if not vals or len(vals) < 2:
+            continue
+        full = full_names.get(str(vals[1]))
+        if not full:
+            continue
+        new = _clip_to_px(full, name_px)
+        if new and new != vals[0]:
+            try:
+                # **不能用 tree.set(iid, "values", ...)**: ttk 的 set 把
+                # 第二参当**列名**传下去("values" 不是列名) —— 抛
+                # TclError: Invalid column index "values"。而 except
+                # 把异常吞了, 于是重裁看着跑了, 其实一个字都没改:
+                # 名字还是按老宽度裁的, 装不下就画到隔壁列里去。
+                # 改 item(values=...): 整行值一起写回去。
+                tree.item(iid, values=(new,) + tuple(vals[1:]))
+            except Exception:
+                pass
 
 
 _TIP_WRAP_PX = 320          # 弹泡内容折行宽度, 比面板还宽就没意义了
@@ -2835,6 +2988,11 @@ class TrayApp:
             # 是定死的, 不重算的话用户把窗口拖窄, 七列会被推出视口。
             def _on_tree_resize(_event=None):
                 _fit_name_column(tree, cols, widths.get("name"))
+                # 列宽变了, 行里那个名字也得按新宽度重裁(§192):
+                # 名字是按**插入那一刻**的列宽裁的, 窗口拖窄之后它
+                # 就装不下了 —— Treeview 不做省略, 装不下的尾巴直接
+                # 画到隔壁列里去, 于是进程名和 PID / GPU% 叠在一起。
+                _reclip_tree_names(tree, getattr(self, "_full_names", {}))
             tree.bind("<Configure>", _on_tree_resize, add=True)
             # 循环到量稳(最多三遍): Treeview 的行高与折行要等
             # update_idletasks 之后才算得准。
@@ -3254,6 +3412,20 @@ class TrayApp:
                               f"{dg:.1f}%", f"{de:.0f}", f"{sh:.0f}", pref),
                              heat_class(gpu_all)))
         rows = self._sort_rows(rows)
+        # 进程名按 name 列的实际宽度裁成省略号(§192)。裁在这里做, 而不是
+        # 写进 rows 之前: 列宽会随窗口变(§191 的 <Configure>), 同一个
+        # 名字在宽窗口下要能完整显示, 窄窗口下才裁。
+        #
+        # 原始名字按 pid 留一份: 列宽变了要能重裁(见 _reclip_tree_names),
+        # 裁完的名字再裁就找不回原文了。
+        name_px = _tree_col_px(tree, "name")
+        full_names = {str(r[1][1]): r[1][0] for r in rows}
+        # 原始名字按 pid 存一份在实例上: 列宽变了要能重裁(见
+        # _reclip_tree_names), 裁过一遍的名字再裁就找不回原文了。
+        self._full_names = full_names
+        if name_px:
+            rows = [(_k, (_clip_to_px(r[0], name_px),) + r[1:],
+                     h) for (_k, r, h) in rows]
         # 每秒一次 delete + insert 会把选中态一起清掉。先把选中行的
         # PID 记下来, 渲染完再还回去: 否则键盘上下键每秒被踢回起点。
         sel = _sel_item(tree)

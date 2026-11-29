@@ -13940,6 +13940,270 @@ def gt_h():
     return gt._PANEL_MIN_H
 
 
+class ProcessNamesGetAnEllipsisInsteadOfBeingCut(unittest.TestCase):
+    u"""长进程名要被裁成省略号, 而不是硬切(§192)。
+
+    §189 把列宽按内容量重排、§191 让列宽跟着窗口重算, 解决的都是
+    "**列**在不在视口里"。剩下的是**文字**: Treeview 不做省略, 装不下的
+    尾巴直接画到单元格外面 —— 要么被下一列的数字盖住, 要么干脆不见。
+    实测长进程名 232px, 在 1040/900/722/650 四档窗宽下全部被裁。
+
+    用户看到的进程名是半个, 却查不出是哪半个。
+    """
+
+    def test_a_name_that_fits_is_left_alone(self):
+        u"""装得下的名字不许被裁 —— 裁了就白裁。"""
+        import gpu_tray as gt
+        self.assertEqual(gt._clip_to_px("chrome.exe", 500), "chrome.exe")
+
+    def test_a_name_that_does_not_fit_gets_an_ellipsis(self):
+        u"""装不下的名字必须以省略号收尾。"""
+        import gpu_tray as gt
+        out = gt._clip_to_px("a" * 200, 100)
+        self.assertTrue(out.endswith("..."),
+                        u"长名字没有被省略号收尾: %r" % out)
+        self.assertLess(len(out), 200)
+
+    def test_the_result_fits_inside_the_budget(self):
+        u"""裁完必须真的装得下 —— 这是这一轮的全部目的。"""
+        import gpu_tray as gt
+        for budget in (40, 80, 150, 300):
+            out = gt._clip_to_px("VeryLongProcessName-" * 12, budget)
+            self.assertLessEqual(
+                gt._text_px(out), budget,
+                u"裁完还是 %dpx, 超过预算 %d"
+                % (gt._text_px(out), budget))
+
+    def test_chinese_names_are_measured_in_pixels_not_characters(self):
+        u"""中文一个字两个列宽, 拿字符数裁会差一倍。"""
+        import gpu_tray as gt
+        text = u"混" * 40
+        out = gt._clip_to_px(text, 120)
+        self.assertLessEqual(gt._text_px(out), 120)
+        self.assertTrue(out.endswith("..."))
+
+    def test_a_zero_budget_yields_nothing(self):
+        u"""预算为 0 时不画字(而不是把整列清空成半个词)。"""
+        import gpu_tray as gt
+        self.assertEqual(gt._clip_to_px("chrome.exe", 0), "")
+
+    def test_the_column_budget_leaves_room_for_the_cell_padding(self):
+        u"""文字可用宽 = 列宽 - 单元格内边距, 别把字推进隔壁列。"""
+        import gpu_tray as gt
+
+        class _Tree:
+            def column(self, col, what=None):
+                return 100
+
+        self.assertEqual(gt._tree_col_px(_Tree(), "name"),
+                         100 - gt._TREE_CELL_PAD_X)
+
+    def test_an_unknown_column_is_not_guessed(self):
+        u"""问不到列宽就返回 0, 调用方据此"不裁"。"""
+        import gpu_tray as gt
+
+        class _Tree:
+            def column(self, col, what=None):
+                raise KeyError(col)
+
+        self.assertEqual(gt._tree_col_px(_Tree(), "name"), 0)
+
+    def test_a_long_name_is_rendered_with_an_ellipsis(self):
+        u"""真建一次面板: 长进程名在窄窗口下要带省略号。"""
+        import json as _json
+        import tkinter as _tk
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p192_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "config.json")
+        with io.open(cfg, "w", encoding="utf-8") as fh:
+            _json.dump({"threshold_percent": 40}, fh)
+        long_name = "VeryLongProcessNameForTesting-" * 4
+        root = _tk.Tk()
+        root.withdraw()
+        saved = (gt._FONT_UI, gt._UI_FILE, gt.pid_to_name)
+        try:
+            gt._rebuild_fonts()
+            gt._apply_fluent_theme()
+            gt.pid_to_name = lambda p: (long_name, "C:/dir/%s" % long_name)
+            snap = {"ts": 0, "pid_names": {123456: long_name},
+                    "util_by_pid": {123456: 5.0},
+                    "gpu_all_by_pid": {123456: 20.0},
+                    "dgpu_util_by_pid": {123456: 20.0},
+                    "shared_by_pid": {123456: 8 * 1048576},
+                    "dedicated_by_pid": {123456: 64 * 1048576},
+                    "summary": {}, "totals": {}, "conn": {}, "policy": {},
+                    "disk": {}, "gpuinfo": {}, "session": {}, "history": []}
+            app = object.__new__(gt.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app.panel_open = False
+            app.lock = threading.Lock()
+            app._last_render_sig = None
+            app.config_path = cfg
+            app.sort_state = {"col": "auto", "desc": True}
+            app.snapshot = snap
+            app.filter_text = ""
+            app._name_cache = {}
+            app._name_ts = 0.0
+            app._pref_cache = {}
+            app._pref_ts = 0.0
+            gt._UI_FILE = os.path.join(tmp, "panel_ui.json")
+            app._panel_build()
+            wins = [w for w in root.winfo_children()
+                    if isinstance(w, _tk.Toplevel)]
+            win = wins[-1]
+            win.geometry("650x%d" % gt._PANEL_MIN_H)
+            for _ in range(10):
+                root.update_idletasks()
+                root.update()
+            tree = next(c for c in win.pack_slaves()
+                        if c.winfo_class() == "Treeview")
+            kids = tree.get_children()
+            self.assertTrue(kids, u"表格没刷出行")
+            shown = tree.item(kids[0], "values")[0]
+            self.assertTrue(
+                shown.endswith("..."),
+                u"窄窗口下长进程名没有被裁成省略号: %r" % shown)
+            # 裁完必须真的比原名短, 且还在 name 列的宽度里。
+            self.assertLess(len(shown), len(long_name))
+            name_w = int(tree.column("name", "width"))
+            self.assertLessEqual(
+                gt._text_px(shown), name_w,
+                u"裁完的名字 %dpx 还是超过 name 列宽 %d"
+                % (gt._text_px(shown), name_w))
+        finally:
+            gt._FONT_UI, gt._UI_FILE, gt.pid_to_name = saved
+            root.destroy()
+
+    def test_the_tree_render_clips_the_name_column(self):
+        u"""静态: 渲染链里必须有这一步, 否则 helper 写了也不生效。"""
+        import gpu_tray as gt
+        body = inspect.getsource(gt.TrayApp._refresh_tree)
+        self.assertIn("_clip_to_px", body,
+                      u"渲染链里没有裁名字: 长进程名还是会被硬切")
+        self.assertIn("_tree_col_px", body,
+                      u"渲染链没问 name 列的实际宽度: 裁的长度没依据")
+
+
+class ProcessNamesFollowTheColumnWhenTheWindowShrinks(unittest.TestCase):
+    u"""窗口拖窄之后, 名字必须跟着新列宽重裁(§192)。
+
+    这一条守的是用户报的那个症状本身: **文字叠在一起**。
+
+    插入行时裁的名字是按那一刻的列宽算的; 窗口拖窄之后列宽小了一圈,
+    行里的名字还是老宽度裁出来的结果 —— 装不下, 而 Treeview 不做省略,
+    装不下的尾巴直接画到隔壁列里去, 于是进程名和 PID / GPU% 叠在一起。
+
+    修法两条腿:
+      1. 重裁写回时不能用 tree.set(iid, "values", ...) —— ttk 的 set 把
+         第二参当**列名**传下去("values" 不是列名), 抛 TclError:
+         Invalid column index "values"; 异常被 except 吞了, 于是重裁
+         看着跑了, 其实一个字都没改。必须用 item(values=...)。
+      2. 原始名字要留着(pid -> 全名), 裁过一遍的名字再裁就找不回原文。
+    """
+
+    def _build(self, width=1040):
+        u"""真建一次面板, 返回 (root, win, tree)。"""
+        import json as _json
+        import tkinter as _tk
+        import gpu_tray as gt
+        tmp = tempfile.mkdtemp(prefix="gpumig_p192r_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cfg = os.path.join(tmp, "config.json")
+        with io.open(cfg, "w", encoding="utf-8") as fh:
+            _json.dump({"threshold_percent": 40}, fh)
+        long_name = "VeryLongProcessNameForTesting-" * 4
+        root = _tk.Tk()
+        root.withdraw()
+        saved = (gt._FONT_UI, gt._UI_FILE, gt.pid_to_name)
+        try:
+            gt._rebuild_fonts()
+            gt._apply_fluent_theme()
+            gt.pid_to_name = lambda p: (long_name, "C:/dir/%s" % long_name)
+            snap = {"ts": 0, "pid_names": {123456: long_name},
+                    "util_by_pid": {123456: 5.0},
+                    "gpu_all_by_pid": {123456: 20.0},
+                    "dgpu_util_by_pid": {123456: 20.0},
+                    "shared_by_pid": {123456: 8 * 1048576},
+                    "dedicated_by_pid": {123456: 64 * 1048576},
+                    "summary": {}, "totals": {}, "conn": {}, "policy": {},
+                    "disk": {}, "gpuinfo": {}, "session": {}, "history": []}
+            app = object.__new__(gt.TrayApp)
+            app._ui_root = root
+            app._ui_windows = 0
+            app.panel_open = False
+            app.lock = threading.Lock()
+            app._last_render_sig = None
+            app.config_path = cfg
+            app.sort_state = {"col": "auto", "desc": True}
+            app.snapshot = snap
+            app.filter_text = ""
+            app._name_cache = {}
+            app._name_ts = 0.0
+            app._pref_cache = {}
+            app._pref_ts = 0.0
+            gt._UI_FILE = os.path.join(tmp, "panel_ui.json")
+            app._panel_build()
+            wins = [w for w in root.winfo_children()
+                    if isinstance(w, _tk.Toplevel)]
+            self.assertTrue(wins, u"面板没建出来")
+            win = wins[-1]
+            win.geometry("%dx%d" % (width, gt._PANEL_MIN_H))
+            for _ in range(10):
+                root.update_idletasks()
+                root.update()
+            tree = next(c for c in win.pack_slaves()
+                        if c.winfo_class() == "Treeview")
+            self.assertTrue(tree.get_children(), u"表格没刷出行")
+            return root, win, tree
+        finally:
+            gt._FONT_UI, gt._UI_FILE, gt.pid_to_name = saved
+
+    def test_the_name_never_overflows_into_the_next_column(self):
+        u"""四档窗宽: name 列的右缘不得越过 pid 列的起点(不叠字)。"""
+        import gpu_tray as gt
+        for width in (1040, 900, 722, 650):
+            root, win, tree = self._build(width)
+            try:
+                iid = tree.get_children()[0]
+                nbox = tree.bbox(iid, "name")
+                pbox = tree.bbox(iid, "pid")
+                self.assertIsNotNone(nbox, u"name 列拿不到 bbox")
+                self.assertIsNotNone(pbox, u"pid 列拿不到 bbox")
+                self.assertLessEqual(
+                    nbox[0] + nbox[2], pbox[0],
+                    u"窗宽 %d: name 列右缘 %d 越过了 pid 列起点 %d, 字要叠上去了"
+                    % (width, nbox[0] + nbox[2], pbox[0]))
+            finally:
+                root.destroy()
+
+    def test_the_name_is_reclipped_to_the_new_column_width(self):
+        u"""拖窄之后名字要真的变短, 而不是还留着老宽度那一版。"""
+        import gpu_tray as gt
+        root, win, tree = self._build(1040)
+        try:
+            iid = tree.get_children()[0]
+            wide = tree.item(iid, "values")[0]
+            win.geometry("650x%d" % gt._PANEL_MIN_H)
+            for _ in range(10):
+                root.update_idletasks()
+                root.update()
+            narrow = tree.item(iid, "values")[0]
+            self.assertLess(
+                len(narrow), len(wide),
+                u"拖窄之后名字还是老长度: %r -> %r" % (wide, narrow))
+            self.assertTrue(narrow.endswith("..."),
+                            u"拖窄之后名字没收成省略号: %r" % narrow)
+            avail = gt._tree_col_px(tree, "name")
+            self.assertLessEqual(
+                gt._text_px(narrow), avail,
+                u"拖窄之后名字 %dpx 还是超过 name 列可用宽 %d"
+                % (gt._text_px(narrow), avail))
+        finally:
+            root.destroy()
+
+
 class ArchivedColumnWidthsStayOnScreen(unittest.TestCase):
     u"""panel_ui.json 里存档的列宽不许把别的列推出视口(§190)。
 
