@@ -436,6 +436,77 @@ python gpu_monitor.py --unset-all
   改筛选/空->数据各自放行或跳过, 外加一条静态钉"闸真挂在周期链上且 `_safe_refresh` 只有
   一个调用点")。变异验证 4 条全红(闸恒 True 退化成每秒重画、闸恒 False 面板再也不刷新、
   闸没挂上、签名漏筛选词)。
+- **面板窗口比工作区还高, 开出来趋势图和底部状态整块在屏幕外(§182)**: `_onscreen_geometry`
+  以前只管"太矮"一个方向 —— 低于 `_PANEL_MIN_H` 提到保底, 没有上界。现网实例的
+  `panel_ui.json` 存的是 `1636x1050`, 而屏只有 1707x960: 之后每次开面板, 趋势图和底部
+  两行状态都落在屏幕外, 用户看到的是"面板少了一半"。现在加了 `_PANEL_TASKBAR_RESERVE = 80`
+  (任务栏 + 余量) 与高度上限 `screen_h - 80`, 屏幕比保底还矮时**保底优先**(内容被挤掉
+  比压在任务栏底下严重); 宽度上限是虚拟屏宽(右边没有任务栏这回事); 高度收完位置跟着收,
+  `y` 钳在 `0..ceiling-h` —— 底部不出工作区, 标题栏也绝不会被顶出屏幕。新类
+  `TrayPanelHeightCeiling` 7 条, 变异 7 条全红。
+- **采样率从"手改 config.json"变成托盘菜单上随点随换的旋钮(§183, AIDA64 反编译启示)**:
+  反编译 AIDA64 Engineer 5.20 时见它的实时监测窗各有一条 Poll Rate 菜单, 100~500 msec
+  五档随点随换 —— 常驻监控程序把"采样多快"当成用户当场能拧的旋钮。我们这边
+  `interval_seconds` 本来就能热重载(`cmd_monitor` 每轮查 mtime), 但改它要手开配置文件。
+  现在菜单里一区"采样率: N 秒" + `_POLL_RATES = (1, 2, 5, 10)` 四个单选项, `_apply_rate()`
+  照 `_apply_mode` 那套读-改-写规矩落盘(半截 JSON 不覆盖、写不进留日志), 监控线程下一轮
+  自己捡起来。手改成一个不在预设里的值(比如 7)时菜单不点亮任何一项、头一行照实显示
+  "7 秒"; 值坏了显示"默认"。设置窗保存后主动 `icon.update_menu()` 重建菜单, 否则勾号
+  还停在旧率上(pystray 的菜单是右键时才建的)。顺便把菜单从 `__init__` 抽成 `_build_menu()`
+  才好单测。新类 `TrayPollRateMenu` 9 条, 变异 9 条全红。
+- **两个对话框的上下留白收成对称(§184)**: 真渲染实测改前设置窗上边距 8px、下边距 28px(差 20),
+  详情窗上 8 下 12(差 4)。病因不是 pady 写错(两处 pack 本来就是对称的 8/8), 而是**窗高写死成
+  比内容大的数** —— 表单框不 expand(§169), pack 把用不掉的像素全留给最后声明的控件下方。
+  现在新增 `_SETTINGS_MIN_H = 516`、`_DETAIL_MIN_H` 320 -> 316, 收尾按 `winfo_reqheight()`
+  循环现算(最多三遍)。两窗都变成上 8 下 8, 窗高 536 -> 516 / 320 -> 316, 按钮仍满血 28px。
+  新类 `DialogsHaveSymmetricTopAndBottomPad`: 真渲染量上下留白, 单独钉成因
+  (`winfo_height() == winfo_reqheight()`), 并钉两个保底常量等于各自账面高度。
+- **Web 面板筛选框与表格之间是 0px(§185)**: 真浏览器实测 `.tw` 只有 `overflow-x:auto`,
+  而 `#q` 是 inline-block、自己也不带 margin —— 筛选框底边与表头顶边贴在一起(0px),
+  输入框直接磨在表头上; 托盘同一处是 `_BLOCK_GAP`(16)。现在 `.tw{overflow-x:auto;margin:16px 0 0}`,
+  属主放表格身上(每个间隙只许一个属主, §162)。新类 `WebPanelFilterToTableGap` 5 条。
+- **Web 趋势图空态不占位(§186)**: 空态那行 `.sparkempty` 只有一行文字高 16px, 而采到第二个点
+  换成 `.sparkwrap` 之后是 46px —— 筛选框/表格/提示行/会话累计**四个一起往下跳 30px**。
+  这是实时面板, 启动后必然发生一次。托盘早就用 `pack_propagate(False)` 锁死, Web 没跟上。
+  现在补 `min-height:{_SPARK_H}px`(接常量), 用 min-height 而不是 height —— 长文案在窄屏会折行。
+  `SparkGeometryConstants` 补 3 条(含跨面钉托盘仍锁死同样高度)。
+- **回退字族下两个对话框又歪了(§187)**: §184 的现算只做了"内容比保底大就涨", 比保底矮时
+  把窗高顶回保底 —— 等于把保底当硬地板, 松弛照样沉到按钮下方。这不是构造场景:
+  `_rebuild_fonts` 的候选是 (Segoe UI Variable Text, Segoe UI, Tahoma), **Win10 没有 Variable
+  字体, 必走第二候选**。实测 Segoe UI 9 设置窗 8/**26**、详情窗 8/**18**; Tahoma 9 8/**23**、
+  8/**11**。现在两窗现算都**无条件**按 `reqheight` 设窗高 —— 保底只是初始 geometry 与账面
+  参照, 不是下限。补 2 条守卫(遍历本机回退字族, 并断言至少一档内容真的比保底矮)。
+- **高 DPI 下主面板底部状态被裁(§188)**: 两层缺陷。①`_PANEL_MIN_H=680` 是默认缩放的账面,
+  175% 时状态区 49/52、200% 时 42/52、250% 时 **28/52**; ②就算窗高够了, `_STATUS_H=52`
+  也把框锁死, 而两行 Label 在 150% 需要 58px、250% 需要 80px。第二行"本次启动: 采样 N 轮"
+  在 250% 下只剩 **1px**。现在状态区框高取 `max(_STATUS_H, 2*Label请求高 + 行间 + 底距)`,
+  建窗收尾再按 `reqheight` 提升窗高(**只涨不收**, 面板可拖大; 且钳到 §182 的屏幕上界)。
+  新类 `PanelFloorFollowsTheDpiScaling` 6 条。
+- **表格列宽按内容量重排, 余量只给进程名(§189)**: 默认列宽一直是裸字典
+  `{"name":180, "pid":55, ..., "pref":160}`, 没有守卫也没按内容量过。实测 `pref` 占 160px
+  而它唯一可能的文案只要 104px(多数行还是空字符串); 两个显存列各 75px 而内容只要 41px;
+  同时长进程名(232px)在 1040/900/722/650 四档窗宽下**全部被裁**。第二层更隐蔽:
+  ttk 的 `stretch` 默认每一列都是 True, 余量按当前列宽按比例摊给所有列。现在固定列按
+  "列头与内容上界取大 + 留白"算出(`_COL_W_PID=53`/`_COL_W_PCT=48`/`_COL_W_MEM=57`/
+  `_COL_W_PREF=116`), 只有 name 列 stretch, 余量全归它 —— name 实测 593/453/275/203。
+  进程名同时改左对齐。新类 `TreeColumnWidthsFitTheirContent` 8 条(含"任何固定列都不许
+  比所需 + 留白上限更宽")。
+- **存档的列宽能把别的列全推出视口, 用户拖的 name 宽度也从来没生效过(§190)**:
+  `panel_ui.json` 的 `widths` 原来只过滤"正整数", 于是 `name=5000` 让列宽合计变成 5427
+  (表格实占只有 1024), 八列**全部推到视口外** —— 用户看到的是一张空表; `all=1` 又把七列
+  压成 1px。第二层: ttk 的 stretch 列 width 会被容器改写(实测请求 200 -> 实占 748), 所以
+  §189 让 name 独占 stretch 之后, 存档的宽度存了也从没被用上。现在 `_col_width_limits()`
+  按**当前字体**现算上下限(下限装得下列头与最宽内容, 上限是表格实占减去其余列),
+  `_resolve_col_widths()` 夹区间 + 守总量; 所有列 `stretch=False`, name 宽度由收尾现算。
+  实测存档 name=400 就是 400px。新类 `ArchivedColumnWidthsStayOnScreen` 7 条。
+- **面板打开后再拖窄, 七列被推出视口(§191)**: §190 把所有列改成 `stretch=False`(stretch 的
+  width 会被容器改写, 用户拖动就不生效), 列宽因此成了建窗那一刻定死的数。实测打开后拖到
+  650 宽, name 仍是 593, **pid/gpu/igpu/dgpu/dmem/smem/pref 七列全部出界** —— 只剩进程名
+  看得见。现在模块级 `_fit_name_column(tree, cols, want)` 按**当前**表格实占重算 name 宽度
+  并守回七列总量, `_panel_build` 收尾调它并绑 `tree.bind("<Configure>", ...)`。
+  修复后 1040/900/722/650 四档都没有列出视口, name 593/453/275/203。新类
+  `PanelColumnsRefitWhenTheWindowNarrows` 5 条(含"每列宽必须是正数"—— 守恒写成相减时
+  会算出负宽度而合计恰好对上)。
 - **面板打不开不再无声无息**: `_panel_build` 的总 except 以前只退窗口计数、复位标志，异常本身吞得干干净净 —— `tray_debug.log` / `tray_error.log` 里一个字都没有，半建的 Toplevel 也没人 `destroy`。于是真出问题时用户看到的是“打开实时面板点了没反应”，而日志里连一行痕迹都没有，想排查都没有抓手；并且每点一次菜单就漏一个看不见的窗口。现在失败会把 traceback 写进 `tray_debug.log`（和 `_safe_refresh` 同一个规矩），并把半建窗口收掉。实测拿真 tkinter 灌 32 种敌意 `panel_ui.json`（`geometry` 畸形 / 越界、`widths` 是字符串或负数、`sort` 列名非法、`filter` / `topmost` 是 list / dict / int），面板全部正常打开。
 - **监控循环单轮异常不再杀死整个程序**: 采样循环 `cmd_monitor` 以前只在 `collect_gpu_sample` 外面接了 `OSError`＋聚合 / 进程名 / 注册表回读 / NVML 温度 / 迁移 / 面板回调任意一步抛个非 `OSError`（ctypes `ArgumentError`、解码错、回调里的 bug……），就会一路冒到托盘的 `_monitor_thread`，进而 `self.stop=True` 把**整个托盘退掉** —— `--noconsole` 下用户只看到“程序一直崩溃 / 图标没了”，而日志里连一行原因都没有（托盘那条路径以前只在异常时才写 `tray_error.log`，而进程若被 C 级段错故障拷死连这个文件都不会有）。现在整段循环兜底：一轮里任何 `Exception` 都把 traceback 同时写进 `gpu_monitor.log` 和永远落盘的 `gpu_monitor_error.log`，睡够一个周期再接着跑，宁可少采一帧也不让监控停摆（`KeyboardInterrupt` / `SystemExit` 仍照常退出，不误吞）。真正的 C 级访问冲突（`0xc0000005`）能不能被 Python 接住，取决于**被调方**内部有没有 SEH，不取决于 Python：`install_fault_dump()` 装的 faulthandler 挂的是**向量化**异常处理器，它在被调方自己的 SEH 之前先跑，所以哪怕冲突被 `nvml` / `kernel32` 内部接住、ctypes 照常返回、Python 一个异常都收不到，`gpu_monitor_crash.log` 里也照样落一条 `Windows fatal exception`。本机实测一个实例连跑 17.5 小时写了 165 条这种转储，五条线程 ID 全程一致、期间没有一次重启 —— **这份文件是原生故障现场记录，不是死亡证明**，判死活要拿它去对 `gpu_monitor.log` 里的“启动监控”行有没有重启（真被内核干掉的进程反而一条都写不出来，那一路才由 2 分钟一次的看门狗兜底）。现在这个文件**新建**时（首次运行或刚滚走）开头会写一行说明，旧文件超过 1MB 先滚成 `gpu_monitor_crash.log.1`，`gpu_monitor_crash.log` / `gpu_monitor_error.log` 也都登记进了 `.gitignore`（有测试从源码扫 `os.path.join(_DIR, "*.log")` 来守这张表，新加日志忘了登记会当场红）。说明只在文件是新建的时候写、绝不往已存在的文件里追加，是因为上一版每实例追加一行会被拿 `subprocess` 真跑脚本的用例打穿——一轮测试就往线上文件插了 3 行；现在有专门一条用例钉住“已存在的 crash log 一个字节都不许多写”。
 - **NVML 抖一下不再把温度读数冲掉, 也不再静默**: 温度块原来是无条件

@@ -4,10 +4,10 @@
 
 ## 0. 现状快照（2026-10-03 第三轮重写；下面 §1–§7 是**第一轮**的原样记录，只作历史）
 
-- 分支 `main`。**已 push**：§166 轮推 54 条（连同其 docs 提交 `66f04b1` 共 55 条）、§167 轮（第二写者）推 2 条，`3bf1c4a..02caf12` 共 57 条在 `origin/main`；§168 轮（第二写者）又推 1 条（`2d51419`）；§169 轮落 1 条 fix（`90e5084`）尚未 push，现共 59 条（`3bf1c4a..90e5084`）、未 push 1（本轮 docs 落地后为 2，push 后 `origin/main` 60 条、0 未 push）；release `v1.0.0` 已建，tag 仍指向 `fdea9ae`；release `v1.0.1` 已建（11-09，tag 指 `d097bf6`，即 §169 现网构建对应的源码树，<https://github.com/cpufreestyle/gpu-migrate/releases/tag/v1.0.1>）；§168 已把现网 exe 换成含 §155-§167 全部间距修复的新构建（活页阈值线实测 `<line class=thr x1=0 y1=10.7 x2=300 y2=10.7 />`）。§87 那段历史（工作树里的东西连同本轮改动一起提交、`config.json` 摘跟踪并按 §76 进 `.gitignore`）仍有效；"工作树只有 HANDOFF.md 未跟踪"这类状态句只对落笔当时有效，以 `git status` 实况为准；§170 – §174 五轮的 fix + docs 已提交（fix `4e6425f`、docs `0cf2027`）并 push，现共 65 条（`3bf1c4a..d87dcca`）、0 未 push（§0a 以后各节里 60 条那类旧计数以本节与 `git rev-list --count` 实况为准)。§175 轮(设置窗两个名单段 6px + 折行守卫 6px 补账 + 5 条守卫)的 fix `ed51b49` + docs `d87dcca` 已提交并 push(用户 11-09 放行), 现网 exe 也已同步(见下文现网状态)。§176-§180 五轮(间距 §176/§177/§178 + AI 四层识别 §179 + pystray 窗口类泄漏 §180)的 fix + docs + README 已写盘未 commit/push, 等放行; `git rev-list --count HEAD` = 112, 工作树 5 个文件(`gpu_monitor.py` / `gpu_tray.py` / `tests/test_gpu_monitor.py` / `README.md` / `HANDOFF.md`)已修改未暂存。
-- 体量（§181 轮，python 数行）：`gpu_monitor.py` 3473 行、`gpu_tray.py` 3023 行、`tests/test_gpu_monitor.py` 14862 行、README 594 行、HANDOFF 9409 行（含 §177/§179/§180/§181 补记）。（§177 那节 HANDOFF 当时漏写，§178 轮按 README/git/源码补了一节，开头已注明是补记。）（§175 那行记的 3393/2916/13873/496/8845 与这里的差是数法不同：那边按 `git ls-files | wc -l` 量，这边按 `io.open().read().count(chr(10))` 量，两个数都自洽，别混着比。）
-- 测试：**721 条**。§178 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 721 tests ... OK`（48.5s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 721 tests ... OK`（45.3s），新类 `SettingsValueColumnHasOneLeftEdge` 3 条会真建设置窗（隔离单跑 3 条全绿，变异验证 3 条见 §178）。§181 轮：`TrayPanelRenderGate` 8 条隔离单跑全绿，全量两种跑法 `Ran 729 tests ... OK`（47.8s / 49.3s）—— 落盘当时曾是 `FAILED (failures=3, errors=2)`，原因与修法见 §181 踩过的坑。原记录：**698 条**。§166 轮四种跑法实测（pytest 正序 `678 collected`，全量挂 2 条已知漂白、单独复跑全过，根因见 §166；`python -X utf8 tests/test_gpu_monitor.py` `Ran 678 tests ... OK`（40.2s）、`python -X utf8 -m unittest discover -s tests` `Ran 678`（45.7s，2 个 error 同为 `RegisterClassEx` 已知漂白）；整套倒序（含守卫自身）随上述各跑覆盖，倒序那条是仓库里的正式用例 `SuiteRunsInReverseOrder`（子进程按类名自排除防套娃），不再靠人记得手工跑）。§169 轮收尾复跑两种：`python -X utf8 tests/test_gpu_monitor.py` `Ran 679 tests ... OK`（30.7s）、`python -X utf8 -m unittest discover -s tests` `Ran 679`（29.4s）；§170 轮收尾复跑两种：`python -X utf8 tests/test_gpu_monitor.py` `Ran 679 tests ... OK`（31.7s）、`python -X utf8 -m unittest discover -s tests` `Ran 679`（30.7s），两种都带 `-B` 跑过一遍确认与 pyc 无关（见 §170 踩过的坑）；§171 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 685 tests ... OK`（30.7s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 685 tests ... OK`（32.5s），首次跑法一撞过一次 `WinError 1410` 已知漂白（Tk 建窗时序，复跑即绿，见 §171 踩过的坑）；§172 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 693 tests ... OK`（72.5s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 693`（72.7s，1 个 `RegisterClassEx` 已知漂白、单跑即过），本轮新增的 `DetailWrapWidth` 会真建一次详情窗（patch `pid_to_name`），两种跑法下都稳。§175 轮收尾复跑两种: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 698 tests ... OK`(48.4s)、`python -X utf8 -B -m unittest discover -s tests` `Ran 698 tests ... OK`(46.9s), 首跑各撞过一次 `WinError 1410` 已知漂白(复跑即绿, 见 §175 踩过的坑), 新类 `SettingsListKeyValueGap` 会真建设置窗、隔离 20 连跑全绿。§177 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 718 tests ... OK`（43.6s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 718 tests ... OK`（46.7s），新类 `PanelBlockGapBeatsTableRowGap` 3 条会真建面板（隔离单跑 3 条全绿，变异验证 4 条见 §177）。**跑完整套后 7 个数据/日志文件逐字节不变**：`config.json` / `panel_ui.json` / `report.csv` / `gpu_monitor.log` / `tray_debug.log` / `gpu_monitor_crash.log` / `gpu_monitor_error.log` —— 这句在 §111 时是假的，`tray_debug.log` 一直在被测试写穿，§113 才修真，§169 轮复跑实测仍旧不变（注意 `history.jsonl` 不在这 7 个里：活实例每 10s 往里追一行，拿它当"没变"的判据永远不成立，README 里那条旧声称只在没有活实例跑着的时候成立）。§179/§180 两轮(补记)收尾复跑三种: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 721 tests ... OK`(51.6s)、`python -X utf8 -B -m unittest discover -s tests` `Ran 721 tests ... OK`(50.8s)、带前后 md5 的快照脚本 `Ran 721 tests ... OK`(51.6s)且 7 个数据/日志文件逐字节不变; 新类 `AiProtectionSeesInterpreterHosts` 13 条 + `TrayIconClassIsReleased` 1 条隔离单跑 `Ran 14 tests ... OK`; **首跑零漂白** —— §171 以来第一轮不需要"复跑即绿"借口的全量(1410 flake 的真因与修法见 §180)。长行基线 §166 轮实测 `gpu_monitor.py 16 / gpu_tray.py 6 / tests 10`，§169 轮复测未变（后两个数比 §165 记录的 5/5 大，增量来自 §166 并入的第二写者内容，见 §166 踩过的坑；约定是别新增）。
-- 本文档 181 节、9409 行，最新节号 §181，且**节号有倒挂**（§108 排在 §105 前面，尾部 §92 在 §87 前面）。查某件事按节号搜（`grep -n "^## 105\."`），别按物理位置读；新轮次请续号并顺手确认没有比它更大的号。§176-§181 六节的代码+测试+文档都已写盘，**六节都没 commit/push**，等放行；现网 exe 仍不含 §176-§181，见下文现网状态。
+- 分支 `main`。**已 push**：§166 轮推 54 条（连同其 docs 提交 `66f04b1` 共 55 条）、§167 轮（第二写者）推 2 条，`3bf1c4a..02caf12` 共 57 条在 `origin/main`；§168 轮（第二写者）又推 1 条（`2d51419`）；§169 轮落 1 条 fix（`90e5084`）尚未 push，现共 59 条（`3bf1c4a..90e5084`）、未 push 1（本轮 docs 落地后为 2，push 后 `origin/main` 60 条、0 未 push）；release `v1.0.0` 已建，tag 仍指向 `fdea9ae`；release `v1.0.1` 已建（11-09，tag 指 `d097bf6`，即 §169 现网构建对应的源码树，<https://github.com/cpufreestyle/gpu-migrate/releases/tag/v1.0.1>）；§168 已把现网 exe 换成含 §155-§167 全部间距修复的新构建（活页阈值线实测 `<line class=thr x1=0 y1=10.7 x2=300 y2=10.7 />`）。§87 那段历史（工作树里的东西连同本轮改动一起提交、`config.json` 摘跟踪并按 §76 进 `.gitignore`）仍有效；"工作树只有 HANDOFF.md 未跟踪"这类状态句只对落笔当时有效，以 `git status` 实况为准；§170 – §174 五轮的 fix + docs 已提交（fix `4e6425f`、docs `0cf2027`）并 push，现共 65 条（`3bf1c4a..d87dcca`）、0 未 push（§0a 以后各节里 60 条那类旧计数以本节与 `git rev-list --count` 实况为准)。§175 轮(设置窗两个名单段 6px + 折行守卫 6px 补账 + 5 条守卫)的 fix `ed51b49` + docs `d87dcca` 已提交并 push(用户 11-09 放行), 现网 exe 也已同步(见下文现网状态)。§176-§181 六轮**已 commit 并已 push**(fix `7a72eec` 连同 §176-§180 代码一并落地、docs `d969912`), `origin/main` 与 HEAD 齐平。**§191 轮实况**: `git rev-list --count HEAD` = 116、未 push 2; §182-§191 十节**已 commit**(`64bbcb7` 代码 / `77716c9` 文档), 尚未 push; 工作树干净。这十节分别是: §182(面板窗高上限 `_PANEL_TASKBAR_RESERVE`, 7 条测试)、§183(托盘采样率菜单 `_POLL_RATES`, 9 条测试)、§184(两个对话框上下留白对称, 5 条测试)、§185(Web 筛选框->表格区块间隙 0 -> 16, 5 条测试)、§186(Web 趋势图空态占位, 消除 30px 布局跳动, 3 条测试)、§187(回退字族下现算补齐"收"那一半, 2 条测试)、§188(高 DPI 下面板保底与状态区框高现算, 6 条测试)、§189(表格列宽按内容量重排, 余量只给进程名, 8 条测试)、§190(存档列宽夹区间 + 用户拖的 name 宽度真的生效, 7 条测试)、§191(面板拖窄后七列实时重排, 5 条测试)。§182-§191 十节节文全部已写。
+- 体量（§191 轮，python 数行）：`gpu_monitor.py` 3491 行、`gpu_tray.py` 3466 行、`tests/test_gpu_monitor.py` 16564 行、README 665 行、HANDOFF 10590 行（含 §191；§182-§191 十节节文与代码、测试都在内）。（§181 轮那行记的是 3473/3023/14862/594/9409。）（§177 那节 HANDOFF 当时漏写，§178 轮按 README/git/源码补了一节，开头已注明是补记。）（§175 那行记的 3393/2916/13873/496/8845 与这里的差是数法不同：那边按 `git ls-files | wc -l` 量，这边按 `io.open().read().count(chr(10))` 量，两个数都自洽，别混着比。）
+- 测试：**786 条**（§191 轮实况：781 基线含在飞的 §182-§190，本轮 +5）。§191 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 786 tests ... OK`（146.3s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 786 tests ... OK`（148.2s，**两种首跑均零漂白**）；新类 `PanelColumnsRefitWhenTheWindowNarrows` 5 条隔离单跑全绿，变异验证 6 条全红（见 §191）；跑完整套后 7 个数据/日志文件逐字节不变（本轮用 Python 只读快照脚本核过，md5 + 长度双比对）。§190 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 781 tests ... OK`（119.4s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 781 tests ... OK`（121.1s）；新类 `ArchivedColumnWidthsStayOnScreen` 7 条隔离单跑全绿，变异验证 7 条全红（见 §190，M6/M7 第一版因守卫只钉半截而假绿，补「上下限来自内容量」后才红）。§189 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 774 tests ... OK`（79.4s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 774 tests ... OK`（104.0s）；新类 `TreeColumnWidthsFitTheirContent` 8 条隔离单跑全绿，变异验证 8 条全红（见 §189，M2 第一版因上界守卫只覆盖 pref 一列而假绿，补推广版才红）。**注意: 本轮起目标已切到「ui 列宽优化」, §182-§188 是上一条线(行距)的收尾。**§188 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 766 tests ... OK`（65.4s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 766 tests ... OK`（64.4s）；新类 `PanelFloorFollowsTheDpiScaling` 6 条隔离单跑全绿，变异验证 5 条全红（见 §188，M4 第一版因守卫只钉半截算式而假绿，补第 5 条后才红）。§187 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 760 tests ... OK`（50.9s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 760 tests ... OK`（49.6s）；`DialogsHaveSymmetricTopAndBottomPad` 7 条隔离单跑全绿，变异验证 5 条全红（见 §187）。**注意 §184 的对称性结论只在默认字体下成立，回退字族那一支到 §187 才修**。§186 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 758 tests ... OK`（41.6s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 758 tests ... OK`（41.0s）；`SparkGeometryConstants` 9 条隔离单跑全绿，变异验证 7 条全红（见 §186，其中 M3 第一版因只改 CSS 未改常量而假绿，已记档）。§185 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 755 tests ... OK`（40.9s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 755 tests ... OK`（43.3s）；新类 `WebPanelFilterToTableGap` 5 条隔离单跑全绿，变异验证 7 条全红（见 §185，其中 M6 第一版因常量名互为子串而假绿，已记档）。§184 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 750 tests ... OK`（47.7s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 750 tests ... OK`（41.9s），**两种首跑均零漂白**；新类 `DialogsHaveSymmetricTopAndBottomPad` 5 条隔离单跑全绿，变异验证 8 条全红（见 §184）。原记录：**721 条**。§178 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 721 tests ... OK`（48.5s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 721 tests ... OK`（45.3s），新类 `SettingsValueColumnHasOneLeftEdge` 3 条会真建设置窗（隔离单跑 3 条全绿，变异验证 3 条见 §178）。§181 轮：`TrayPanelRenderGate` 8 条隔离单跑全绿，全量两种跑法 `Ran 729 tests ... OK`（47.8s / 49.3s）—— 落盘当时曾是 `FAILED (failures=3, errors=2)`，原因与修法见 §181 踩过的坑。原记录：**698 条**。§166 轮四种跑法实测（pytest 正序 `678 collected`，全量挂 2 条已知漂白、单独复跑全过，根因见 §166；`python -X utf8 tests/test_gpu_monitor.py` `Ran 678 tests ... OK`（40.2s）、`python -X utf8 -m unittest discover -s tests` `Ran 678`（45.7s，2 个 error 同为 `RegisterClassEx` 已知漂白）；整套倒序（含守卫自身）随上述各跑覆盖，倒序那条是仓库里的正式用例 `SuiteRunsInReverseOrder`（子进程按类名自排除防套娃），不再靠人记得手工跑）。§169 轮收尾复跑两种：`python -X utf8 tests/test_gpu_monitor.py` `Ran 679 tests ... OK`（30.7s）、`python -X utf8 -m unittest discover -s tests` `Ran 679`（29.4s）；§170 轮收尾复跑两种：`python -X utf8 tests/test_gpu_monitor.py` `Ran 679 tests ... OK`（31.7s）、`python -X utf8 -m unittest discover -s tests` `Ran 679`（30.7s），两种都带 `-B` 跑过一遍确认与 pyc 无关（见 §170 踩过的坑）；§171 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 685 tests ... OK`（30.7s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 685 tests ... OK`（32.5s），首次跑法一撞过一次 `WinError 1410` 已知漂白（Tk 建窗时序，复跑即绿，见 §171 踩过的坑）；§172 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 693 tests ... OK`（72.5s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 693`（72.7s，1 个 `RegisterClassEx` 已知漂白、单跑即过），本轮新增的 `DetailWrapWidth` 会真建一次详情窗（patch `pid_to_name`），两种跑法下都稳。§175 轮收尾复跑两种: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 698 tests ... OK`(48.4s)、`python -X utf8 -B -m unittest discover -s tests` `Ran 698 tests ... OK`(46.9s), 首跑各撞过一次 `WinError 1410` 已知漂白(复跑即绿, 见 §175 踩过的坑), 新类 `SettingsListKeyValueGap` 会真建设置窗、隔离 20 连跑全绿。§177 轮收尾复跑两种：`python -X utf8 -B tests/test_gpu_monitor.py` `Ran 718 tests ... OK`（43.6s）、`python -X utf8 -B -m unittest discover -s tests` `Ran 718 tests ... OK`（46.7s），新类 `PanelBlockGapBeatsTableRowGap` 3 条会真建面板（隔离单跑 3 条全绿，变异验证 4 条见 §177）。**跑完整套后 7 个数据/日志文件逐字节不变**：`config.json` / `panel_ui.json` / `report.csv` / `gpu_monitor.log` / `tray_debug.log` / `gpu_monitor_crash.log` / `gpu_monitor_error.log` —— 这句在 §111 时是假的，`tray_debug.log` 一直在被测试写穿，§113 才修真，§169 轮复跑实测仍旧不变（注意 `history.jsonl` 不在这 7 个里：活实例每 10s 往里追一行，拿它当"没变"的判据永远不成立，README 里那条旧声称只在没有活实例跑着的时候成立）。§179/§180 两轮(补记)收尾复跑三种: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 721 tests ... OK`(51.6s)、`python -X utf8 -B -m unittest discover -s tests` `Ran 721 tests ... OK`(50.8s)、带前后 md5 的快照脚本 `Ran 721 tests ... OK`(51.6s)且 7 个数据/日志文件逐字节不变; 新类 `AiProtectionSeesInterpreterHosts` 13 条 + `TrayIconClassIsReleased` 1 条隔离单跑 `Ran 14 tests ... OK`; **首跑零漂白** —— §171 以来第一轮不需要"复跑即绿"借口的全量(1410 flake 的真因与修法见 §180)。长行基线 §166 轮实测 `gpu_monitor.py 16 / gpu_tray.py 6 / tests 10`，§169 轮复测未变（后两个数比 §165 记录的 5/5 大，增量来自 §166 并入的第二写者内容，见 §166 踩过的坑；约定是别新增）。
+- 本文档 191 节、10590 行，最新节号 §191（§182-§191 节文已全部补齐，节号连续，没有从 §181 跳号的问题），且**节号有倒挂**（§108 排在 §105 前面，尾部 §92 在 §87 前面）。查某件事按节号搜（`grep -n "^## 105\."`），别按物理位置读；新轮次请续号并顺手确认没有比它更大的号。§176-§181 六节已 commit + push（`7a72eec` / `d969912`）；**§182-§191 十节已 commit**(`64bbcb7` fix + `77716c9` docs)、**尚未 push**，等放行；现网 exe 仍不含 §176-§191，见下文现网状态。
 - 现网状态：`GPUMigrate.exe --ensure` 父子对存活（11-09 04:11 换上的新实例，PID 28860/35560，§175 落地后的同步轮；换前 28076/28164），看门狗 `GPUMigrateWatchdog` 每 2 分钟一次，面板 `127.0.0.1:8787` 正常（head 三条 meta 完整、无幽灵文本、阈值线 `x1=0 y1=10.7 x2=300 y2=10.7` 实测正常，迁移态列/汇总卡/火花线都在）。**现网 exe 是 11-09 04:09 重建的构建**（两个 spec 构建 + 冒烟全过，十四条字节码级断言全过——§166 阈值线/`_FORM_BLOCK_GAP`、§167+§173 `_detail_build` 的 `LOAD_GLOBAL _CTL_GAP`==3(按钮行两处 + 值列一处)、§175 `_settings_build` 的 `LOAD_GLOBAL _CTL_GAP`==2(两个名单行值列, 改前 0 处)/模块级 `_DETAIL_WRAP_PX`=345(补账只改注释不改值)、§169 `_DETAIL_BTN_PAD_Y=8`/两表单框无 expand/全模块 expand==3、§170 `th,td{padding:8px 10px;line-height:15px;`/`_ROW_H=32`、§171 viewport 完整/color-scheme 独立/无 `width=device-width,<meta` 粘团签名），含 §155-§175 全部间距修复（§170 Web 行高、§171 head、§172 折行注释/守卫、§173 详情窗键名列->值列 6px、§174 `#gpuinfo` 规则、§175 设置窗两个名单段键名列->值列 6px + 折行守卫 6px 补账），§109 的崩溃日志滚动、§110 的温度保住、PDH 展开上界这些老修复同样已在其中。`gpu_monitor_crash.log` 的性质见 §109 —— 它是原生故障现场记录，**不是**死亡证明，§105 里"0 字节 = 没崩"和"165 条 = 一直崩"两种读法都错。
 
 ## 0a. 第一轮原文（历史，勿当作现状）
@@ -9407,3 +9407,1184 @@ O(N) 重画。采样周期默认 5s(`interval_seconds`), 于一秒一刷里 4/5 
 3. §178 只钉了"值列一条左缘"。同一列还有第三种控件的一天: 设置窗以后若往
    `column=1` 加 ComboBox / SpinBox, 静态那条会当场要求它也声明 padx —— 这是设计
    意图, 不是妨碍。
+
+## 182. 续一百八十一：面板窗口比工作区还高 —— _onscreen_geometry 只管"太矮"一个方向(布局)
+
+*(本节是补记: 代码与测试在 §182 当时的轮次就已写盘, 节文一直欠着, 到 §191 轮收尾才补。
+下面的事实是补记时重新量的, 数字不是从当时会话里抄的。)*
+
+### 为什么是缺陷
+
+`_onscreen_geometry()` 是面板开窗前把 `panel_ui.json` 里那串 geometry 过一遍的地方。
+它当时做了三件事: 形状不对退回默认、整窗在屏幕外退回默认、比 `_PANEL_MIN_H` 矮就提到保底。
+**唯独没有上界** —— 窗口比工作区还高时原样返回。
+
+现网实例的存档就是那个形状: `1636x1050`, 而屏只有 1707x960。Tcl 会把窗口开出来,
+只是趋势图和底部两行状态整块落在屏幕外 —— 用户看到的是"面板少了一半", 而且**每次**打开
+都是这样, 因为他上次拉高的那个尺寸被记住了。这和矮窗口被 pack 压扁是同一个毛病的两个方向:
+那次修的是"内容比窗高多", 这次是"窗高比屏幕多"。
+
+"用户故意把窗口拉到比屏幕还高"这个场景同样不存在: 拉的过程中底部就已经看不见了,
+没有人追求那个结果; 而下次打开时他看到的还是少一半的面板。
+
+### 改动
+
+- `gpu_tray.py` 新增 `_PANEL_TASKBAR_RESERVE = 80`(任务栏 + 余量), 紧跟在 `_PANEL_MIN_H`
+  那段注释后面, 上方 12 行注释写清两个方向的分工与实测来源。
+- `_onscreen_geometry()` 补三段:
+  - **高度上限** `ceiling = screen_h - _PANEL_TASKBAR_RESERVE`; 屏幕比保底还矮时
+    (`ceiling <= _PANEL_MIN_H`)**不收** —— 内容被挤掉比压在任务栏底下严重, 保底永远优先。
+  - **宽度上限** `screen_w`(右边没有任务栏这回事, 不用留余量)。
+  - **位置跟着收**: `y` 钳到 `0..ceiling-h`, `x` 钳到 `0..screen_w-w`。只收高度不收位置
+    是不够的 —— y=271 的窗口收完高度仍然越过屏底; 而 `max(0, ...)` 保证标题栏不会被
+    顶出屏幕(顶部看不见比底部压任务栏更糟)。
+- `_panel_build` 收尾按 `reqheight` 提升窗高那一段用同一个 `_PANEL_TASKBAR_RESERVE`
+  做上限, 免得两处各写一个数。
+- `tests/test_gpu_monitor.py` 新增 `TrayPanelHeightCeiling` 7 条。
+
+### 守卫怎么写的
+
+1. `test_a_window_taller_than_the_work_area_is_clamped`: 拿现网存档原样
+   `1636x1050+271+271` 在 1707x960 上, 必须变成 `1636x880+71+0` —— 高度、y、x 三处
+   同时收, 一条用例钉住三段。
+2. `test_a_window_that_fits_the_work_area_is_untouched`: 装得下的(含正好等于上限的)
+   一个像素都不动。"上限"很容易写成"一律收", 这条防它。
+3. `test_the_floor_beats_the_ceiling_on_a_short_screen`: 1280x720 这种比保底还矮的屏上,
+   300 高的窗口提到保底而不是被压到 640。
+4. `test_a_window_below_the_bottom_edge_is_pulled_up`: 只收高度不收位置的话底部照样溢出。
+5. `test_pulling_up_never_hides_the_title_bar`: 屏幕装不下整个窗口时 `y` 不许小于 0。
+6. `test_a_window_wider_than_the_screen_is_clamped`: 宽度与 x 各一条断言。
+7. `test_the_reserve_is_nailed_down_in_code`: `_PANEL_TASKBAR_RESERVE == 80`, 钉住账面。
+
+### 验证结果
+
+- 新类 7 条隔离单跑 OK(与 §183 的 9 条一起跑 `Ran 16 tests ... OK`)。
+- 补记时重新量的改前/改后(HEAD 的 `gpu_tray.py` 与工作树对比, 同一个解释器):
+
+| 输入 | 屏 | 改前 | 改后 |
+|---|---|---|---|
+| `1636x1050+271+271` | 1707x960 | `1636x1050+271+271` | `1636x880+71+0` |
+| `1040x1050+0+0` | 1920x1080 | `1040x1050+0+0` | `1040x1000+0+0` |
+| `2000x700+0+0` | 1920x1080 | `2000x700+0+0` | `1920x700+0+0` |
+| `1040x680+0+0` | 1920x1080 | `1040x680+0+0` | `1040x680+0+0`(不动) |
+
+- 本机这次量的桌面: 物理 1920x1080、工作区 1920x1020、任务栏 60px、`GetDpiForSystem`
+  = 120(125%)。保留量 80 仍然罩得住(60 + 20 余量); 代码注释里那句"48px"是别的缩放档下
+  的读数, **不同缩放档下任务栏高度是变的** —— 见顺带发现 2。
+- 工作树里那份 `panel_ui.json`(不是 git 跟踪的文件, 是运行期产物)存的是
+  `1922x1053+-291+138`: x=-291 让 `x+120 < 0` 成立, 整窗判定在屏外, 退回默认
+  `1040x680`。也就是说现网实例的存档**两个方向都越界**, 这道收口两层都用上了。
+
+### 变异验证(7 条, 全红)
+
+脚本 `.tmptest/_mut182_183.py`(每条变异起子进程跑, `finally` 还原后复跑绿,
+还原后 `gpu_tray.py` 与变异前**逐字节相同**, md5 `3541d25f...`)。
+
+| 变异 | 红灯 |
+|---|---|
+| M1 `_PANEL_TASKBAR_RESERVE` 80 -> 0 | 4 条 |
+| M2 高度上限整段删掉 | 3 条 |
+| M3 上限不让位给保底(`ceiling > _PANEL_MIN_H` 去掉) | 3 条 |
+| M4 宽度上限删掉 | 1 条 |
+| M5 位置不跟着收 | 3 条 |
+| M6 `y` 允许被顶成负数 | 3 条 |
+| M7 `x` 不跟着收 | 2 条 |
+
+### 顺带发现(未改, 记档)
+
+1. 这道上限只管"开窗时"。窗口开着的时候用户仍然可以往上拖到超过工作区, 那一刻不会被
+   拦 —— 关窗时 `on_close` 存的是 `root.geometry()` 的原样, 下次开窗才收。要不要在
+   `<Configure>` 里实时拦, 与 §191 的列宽重算是同一个挂载点, 真要做得一起做。
+2. **任务栏高度是随缩放变的, 80 是按 100%/125% 定的**: 本轮量到 125% 下是 60px
+   (留 20 余量), 150% 会是 72px(余 8), 175% 起就不够了 —— 窗口底边会压进任务栏
+   几个像素。彻底的修法是从 `SPI_GETWORKAREA` 拿工作区高度, 而不是拿 `screen_h` 减常数
+   (`_screen_size` 现在拿的是虚拟屏, 不是工作区)。没改是因为它要动 `_screen_size` 的
+   契约(那个函数被越界判定与 §188 的窗高提升共用), 属于另一轮的活。
+3. 多屏下"虚拟屏并集"与"某一块屏的工作区"是两回事: 现在上限按并集算, 高窗口跨屏时
+   底部可能落在第二块屏上而不是任务栏下。本机单屏, 复现不了。
+
+### 用户决策待办
+
+1. §182 的代码+测试已写盘未 commit/push, 与 §183-§191 一起等放行。
+2. 现网同步: 现网 exe 不含 §182; 同步需 build -> 字节码级验包 -> 换活实例, 需用户同意。
+
+## 183. 续一百八十二：采样率从"手改 config.json"变成托盘菜单上随点随换的旋钮(可用性/AIDA64 反编译启示)
+
+*(补记节, 同 §182。)*
+
+### 为什么是缺陷
+
+`interval_seconds` 一直是"能热重载但没法改"的那类设置: `cmd_monitor` 每轮都查
+`config.json` 的 mtime, 改了立刻生效 —— 可用户要改它, 得先找到配置文件、手写 JSON、
+保证没写坏。界面上唯一的入口是设置窗, 而那要开窗、找到那一格、保存、关窗。
+
+外部参照是反编译 AIDA64 Engineer 5.20 的二进制: 它的实时监测窗
+(PStatesMonitor / CPUClockMonitor)各挂一条 Poll Rate 菜单, 100/200/300/400/500 msec
+五档, 随点随换。也就是说那类常驻监控程序把"采样多快"当成**用户当场能拧的旋钮**,
+而不是写进配置文件就钉死的东西。我们这边采样周期直接决定面板出快照的节奏, 属于同一类旋钮。
+
+### 改动
+
+- `gpu_tray.py` 新增模块级 `_POLL_RATES = (1, 2, 5, 10)` 与 `_rate_label_text(secs)`
+  (整数念"N 秒", 非整数念"%g 秒", 读不出数念"默认")。四个预设都落在
+  `_NUMBER_RULES["interval_seconds"]` 的 `0.5 ~ _INTERVAL_MAX(60)` 里, 不需要另设一套校验。
+- 菜单从 `TrayApp.__init__` 里抽成 `_build_menu()`(和 `_panel_build` / `_settings_build`
+  同一个取舍: 不抽出来就得建一棵真 `pystray.Icon` 才能验菜单)。加两行:
+  头一行 `"采样率: " + self._rate_text()`(disabled), 然后四个 `pystray.MenuItem`,
+  `radio=True`、`checked=lambda item: self._rate_is(secs)`。
+- 新增 `_rate_text()` / `_rate_is(secs)` / `_apply_rate(secs)`: 三个都直接读
+  `config.json`(那是用户唯一能改的地方, 也是监控线程热重载的源), 写入走
+  `read_json_dict` + `write_json_dict`, 与 `_apply_mode` 同一套规矩 —— **半截 JSON
+  (`read_json_dict` 返回 `None`)直接放弃覆盖**, 写不进写一行 `_dbg`。
+- 设置窗 `save()` 落盘成功后补 `self.icon.update_menu()`: pystray 的菜单是右键时才建的,
+  设置窗走另一条路改了 `interval_seconds`, 不主动重建的话勾号还停在旧率上。
+- `tests/test_gpu_monitor.py` 新增 `TrayPollRateMenu` 9 条。
+
+### 守卫怎么写的
+
+1. 每个预设一项, 文案来自 `_rate_label_text`(不在测试里写死), 且 `it.radio` 为真 ——
+   **用公共属性 `it.radio`**, 不用 `it._radio`(后者是包装后的 callable, `assertTrue`
+   对函数对象恒真, 什么都咬不住)。
+2. 只有当前值那一项被点亮。
+3. 点每一项 -> `config.json` 里就是那个数, 且 `threshold_percent` / `ignore_processes`
+   不许被顺手重写(读-改-写的老契约)。
+4. 菜单头一行读回刚写进去的值。
+5. 配置文件不存在时点一下会建出来。
+6. **半截 JSON 不被覆盖**(文件内容逐字节不变)。
+7. 每个预设都在 `_NUMBER_RULES` 的合法区间里 —— 出了区间的话写了也会被 `load_config` 改掉,
+   用户点了没反应。
+8. 静态: `__init__` 里必须是 `menu=self._build_menu()`(否则菜单根本没挂上, 单测也测不到)。
+9. 静态: `_settings_build` 里必须有 `update_menu()`。
+
+### 验证结果
+
+- 新类 9 条隔离单跑 OK(与 §182 的 7 条一起 `Ran 16 tests ... OK`)。
+- 补记时的手工实测(临时目录里的 `config.json`, 不碰工作树):
+
+| 场景 | 结果 |
+|---|---|
+| 点 1 秒 / 10 秒 | 文件里 `interval_seconds` 就是 1 / 10, `load_config` 读回 10.0 |
+| 手改成 7(不在预设里) | 头一行"7 秒", **四项都不点亮** |
+| 手改成 `"abc"` | 头一行"默认", 四项都不点亮 |
+| 文件被删掉 | 头一行"默认" |
+
+### 变异验证(9 条, 全红)
+
+同一个脚本 `.tmptest/_mut182_183.py`, 同一次还原。
+
+| 变异 | 红灯 |
+|---|---|
+| M8 `_POLL_RATES` 缩成一档 | 1 条 |
+| M9 写进配置的是字符串 | 2 条 |
+| M10 半截 JSON 也照写 | 1 条 |
+| M11 菜单项改成复选框 | 1 条 |
+| M12 选中态恒假 | 1 条 |
+| M13 菜单头不读数、恒"默认" | 1 条 |
+| M14 设置窗保存后不重建菜单 | 1 条 |
+| M15 图标不用 `_build_menu` | 1 条 |
+| M16 预设落到合法区间外(0.1) | 1 条 |
+
+### 顺带发现(未改, 记档)
+
+1. **托盘菜单没有"跟随配置变化自动重建"**: 用户手改 `config.json` 之后, 菜单上的勾号要
+   等到下一次 `update_menu()`(目前只有设置窗保存那一处)或进程重启才对。pystray 的
+   `checked` 是右键展开时求值的(这是推断, **未实测**), 勾号本身其实会跟着变 —— 但那是 pystray 的实现细节,
+   没有守卫钉住, 升级依赖时要重验。
+2. 采样率与面板刷新节奏是两套时钟: 面板固定 1s 刷一次(§181 的闸管"值没变就不重画"),
+   采样率决定多久出一份新快照。设成 10 秒时面板看上去"十秒一跳", 这不是 bug,
+   但菜单上没有一句话说明它影响的是采样而不是刷新。
+3. 现网 exe 不含 §183; 同 §182 的用户决策待办 2。
+
+### 用户决策待办
+
+1. §183 的代码+测试已写盘未 commit/push, 与 §182、§184-§191 一起等放行。
+2. 现网同步: 现网 exe 不含 §183; 同步需 build -> 字节码级验包 -> 换活实例, 需用户同意。
+
+## 184. 续一百八十三：两个对话框上下留白不对称(上 8 下 28 / 上 8 下 12) —— 窗高写死比内容大, 松弛全沉到按钮下方(布局)
+
+### 为什么是缺陷
+
+真建两个窗量出来的(探针 `.tmptest/_audit184c.py`, 量「表单框顶边」与「窗底减按钮底边」):
+
+| 窗 | geometry | reqheight | 上边距 | 下边距 | 差 |
+|---|---|---|---|---|---|
+| 设置窗 | 460x536 | 516 | 8 | **28** | 20 |
+| 详情窗 | 520x320 | 316 | 8 | **12** | 4 |
+
+**病因不是 pady 写错了** —— 两处 pack 的 pady 本来就是对称的 8/8(`_DIALOG_PAD_Y` /
+`_DETAIL_BTN_PAD_Y` 都是 8)。病因是**窗高写死成一个比内容大的数**, 而表单框不 expand
+(§169 的决定): pack 把用不掉的像素全留给最后声明的那个控件下方, 于是松弛一律沉到按钮下面。
+设置窗 536 比内容 516 多 20, 详情窗保底 320 比常规形态 316 多 4。
+
+**§169 只做了一半。** 那一步「表单框不 expand」把松弛从「按钮上方」挪到了「按钮下方」
+(否则 grid 行没有 weight, 松弛落在表单框底部, 把「最后一行 -> 按钮」那段撑成 44px 的一个洞),
+并没有消掉它。另一半是窗高本身不留多余: 详情窗收尾早就按 reqheight 现算(§169), 但它的
+**保底数** 320 仍比常规形态大 4px; 设置窗连现算都没有, geometry 直接写死 `"460x536"`。
+
+为什么是缺陷而不是"紧凑":
+
+- 同一个窗上下差 20px, 用户看到的是保存键像贴在窗底、上面却空着一截。外部参照仍是反编译
+  AIDA64 Engineer 5.20 的二进制 DFM: 那个 790x503 结果窗体内容区四边内边距是同一个数(7px),
+  没有哪一边另算(§159 已引用过同一份样本, 这次用的是它的「四边同值」这一面)。
+- 两个对话框之间也不一致(28 vs 12), 来回切换时底边不在同一条横线上 —— 与 §164 修的
+  「左边缘不在同一条竖线上」是同一类毛病, 那次修横向, 这次修纵向。
+- **注释在说谎**: `_settings_build` 里写着"536 -> 按钮 28px 满血, 键下方 20px", 实测 28px。
+  它把「窗高减内容」(20)当成了「键到窗底」(20 + `_DIALOG_PAD_Y`), 漏了保存键自己那份下 pady。
+  账目说谎比布局歪更难发现 —— 读代码的人会以为已经量过了, 不会再去量。
+
+### 改动
+
+- `gpu_tray.py`
+  - 新增 `_SETTINGS_MIN_H = 516`(原来这里连常量都没有, geometry 是字面量)。语义与
+    `_DETAIL_MIN_H` 对齐: 常规形态的**账面高度**, 真实窗高按内容现算。
+  - `_DETAIL_MIN_H` 320 -> 316。316 就是 8 行常规形态的账面(8x32 + pady 8x2 + 按钮行 8x2 + 28)。
+  - 两个窗的初始 geometry 都改成 `"460x%d" % _SETTINGS_MIN_H` / `"520x%d" % _DETAIL_MIN_H`。
+  - `_settings_build` 收尾补「按 reqheight 循环现算」(最多三遍), 与 `_detail_build` 同一套;
+    只收不放 —— 比保底矮不往下压, 那样会把保存键压平。
+  - 四处过期注释同步: 纵向预算那段(536/20 的错账)、pack 那段(补一句「不 expand 只是挪了松弛,
+    没消掉它, 两件事都要做」)、`_FORM_BLOCK_GAP` 与 `_DIALOG_PAD_X` 两处提到「460x536 的余量」
+    的说法(现在余量恒为 0, 保底才是账面)。
+- `tests/test_gpu_monitor.py`
+  - `SettingsWindowFitsItsOwnFrame._real_params`: 原来用正则抠 `root.geometry("(\d+x\d+)")`,
+    改成 `%` 表达式后抠不到 -> 接回 `_SETTINGS_MIN_H` 常量(与这个 helper 自己的原则一致:
+    参数从模块抓, 不在测试里写死), 并加一条静态断言钉住 geometry 必须来自常量。
+  - `test_the_save_button_is_not_squeezed_flat` 的预算式 `- 32 - want - 16` 三个裸数接回
+    `2 * _DIALOG_PAD_Y` / `want` / `2 * _DIALOG_PAD_Y`; 判据从 `assertLess` 改成
+    `assertLessEqual` —— **窗高按内容现算之后余量正好是 0**, 严格小于会假红, 而零余量恰恰
+    是本轮想要的结果。
+  - 新增 `DialogsHaveSymmetricTopAndBottomPad` 5 条(见下)。
+- `README.md`: 新增 §184 条目; §176/§178 两条里的 `460x536` 标注成「§184 起 x516」。
+
+### 守卫怎么写的
+
+新类 `DialogsHaveSymmetricTopAndBottomPad` 5 条, 三层:
+
+1. **真渲染**(`test_both_dialogs_are_symmetric_top_and_bottom`): 两个窗各真建一次, 上下留白
+   都必须等于 `_DIALOG_PAD_Y` 且彼此相等。**另外单独钉住成因** ——
+   `winfo_height() == winfo_reqheight()`(窗高不留松弛)。没有这一条的话, 有人给保存键补一份
+   不对称的 pady(上 8 下 28 -> 上 8 下 8 的假象)也能把表面凑对称, 而病根还在。顺带钉按钮没被压平。
+2. **跨窗**(`test_the_two_dialogs_share_one_bottom_pad`): 两窗下边距必须是同一个数。
+3. **账面**(`test_the_floors_match_their_own_budgets`): 两个保底常量必须等于各自的账面高度
+   (设置窗按真渲染的 frm/btn 请求高算, 详情窗按 8 行公式算), 不是随手取整的 520/536/320。
+   写成"整数好看"的值就会多出松弛。顺带钉 `_DETAIL_BTN_PAD_Y == _DIALOG_PAD_Y`(§169 的规矩)。
+4. **静态机制**(`test_both_windows_size_themselves_from_content`): 两窗 geometry 都来自保底
+   常量, 且都有 `winfo_reqheight()` + `for _ in range(3)` 的现算循环。真渲染那条抓不到
+   「有人删了现算循环但当前字体下恰好仍对称」——这条钉的是机制本身。
+5. **漂移**(`test_symmetry_survives_a_wider_font`): Arial 16 重建, 上下仍对称。宽字体让 ipady
+   掉到 0、名单 Text 变高, 内容总高跟着变, 写死窗高的话这一档立刻歪。
+
+### 验证结果
+
+- 新类 5 条隔离单跑 OK。
+- 相关五类 18 条(`SettingsWindowFitsItsOwnFrame` / `SettingsBlockGapBeatsRowGap` /
+  `SettingsListKeyValueGap` / `DetailKeyValueGap` / `DetailWrapWidth`)一起跑 OK。
+- 全量两种跑法: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 750 tests ... OK`(47.7s)、
+  `python -X utf8 -B -m unittest discover -s tests` `Ran 750 tests ... OK`(41.9s)。
+  基线 745(含在飞的 §182/§183 十六条), +5。**两种跑法首跑均零漂白。**
+- 改后实测: 设置窗 460x516 上 8 下 8、详情窗 520x316 上 8 下 8, 两窗 `winfo_height == reqheight`,
+  保存键与三个按钮都仍满血 28px。
+
+### 变异验证(8 条, 全红)
+
+脚本 `.tmptest/_mut184.py`, `finally` 还原 + 还原后复跑绿。
+
+- M1 设置窗 geometry 退回写死 `"460x536"` -> 红 2 条。
+- M2 `_SETTINGS_MIN_H` 516 -> 536 -> 红 3 条(含账面那条)。
+- M3 `_DETAIL_MIN_H` 316 -> 320 -> 红 3 条。
+- M4 详情窗 geometry 退回写死 `"520x320"` -> 红 3 条(含静态机制那条)。
+- M5 **删掉设置窗现算收尾整段** -> 红 2 条: 静态机制 + **宽字体那条**。
+  当前字体下上下仍然对称(因为保底 516 恰好等于内容), 真渲染那条绿 ——
+  **这正是机制守卫与漂移守卫各自补的位**, 只有它们能抓住"机制没了但数值凑巧"。
+- M6 现算只量一遍(去掉循环) -> 红 1 条(静态机制)。
+- M7 `_DETAIL_BTN_PAD_Y` 8 -> 6 -> 红 4 条。
+- M8 保存键 pady 改成不对称 `(8, 28)` -> 红 3 条。
+
+### 踩过的坑
+
+- **工作副本的行尾变了**: 旧交接摘要(§165 那阵)反复强调「工作副本必须 CRLF」, 本轮实测
+  `git ls-files --eol` 是 `gpu_tray.py` / `tests` / `README.md` 全部 `w/lf`, 纯 LF 零 CRLF;
+  只有 `HANDOFF.md` 还是 `w/mixed`(9408 裸 LF + 末尾 1 个 CRLF)。第一版补丁按 `
+` 写锚点,
+  `count=0` 当场失败。**开工先验行尾, 别照抄上一轮的约定。**
+- **正则抠字面量的测试会被"改成表达式"打穿**: `_real_params` 用
+  `re.search(r'root\.geometry\("(\d+x\d+)"\)')` 抠窗高, geometry 一改成 `%` 表达式就抠不到,
+  报的是"设置窗没写 geometry, 量不了"——看着像源码坏了, 其实是镜像的抓取方式过期。
+  这类 helper 应当优先抓常量而不是抓字符串里的数字。
+- **零余量下 `assertLess` 会假红**: 预算断言原来要求 grid 请求高**严格小于**窗子给的预算。
+  窗高按内容现算之后两者恰好相等, 于是红。这不是缺陷, 是判据本身把"必须留余量"当成了契约,
+  而本轮要的恰恰是零余量。改 `assertLessEqual`, 并把理由写进注释。
+
+### 顺带发现(未改, 记档)
+
+1. **主面板的区块间隙与表格行间隙的比例**仍未处理(§176 顺带发现 1 的老账): `_BLOCK_GAP`
+   已在 §177 提到 16, 但面板整体纵向账与 `_PANEL_MIN_H`(现 680)的联动没有重新量过一遍。
+   本轮只动两个对话框, 没碰面板。
+2. **弹泡那 1px `_LINE` 边框实际看不见**(§164/§165 记过两次): Label `pack()` 无 padding
+   填满整窗, 把窗底色盖掉了。仍只记录不修。
+3. 本轮改动已写盘, 与在飞的 §182(面板窗高上限)/§183(采样率菜单)一起在工作树里, 未 commit/push。
+
+### 用户决策待办
+
+1. §182/§183/§184 三节的代码+测试都已写盘未 commit/push, 等放行。§182/§183 的 HANDOFF
+   节还没写(本轮只补了 §184), 提交前需要补齐或明确分几条提交。
+2. 现网同步: 现网 exe 不含 §176-§184; 同步需 build -> 字节码级验包 -> 换活实例, 需用户同意。
+
+## 185. 续一百八十四：Web 面板筛选框与表格之间 0px —— 补上区块间隙并与托盘 _BLOCK_GAP 同数(布局/跨面)
+
+### 为什么是缺陷
+
+真浏览器实测(Chrome 开 `gm.panel_html(snap, {})` 的输出, 探针 `.tmptest/_audit185f.py`,
+用系统装的 Chrome 走 `executable_path`, 没下载 playwright 自带 chromium):
+
+| 相邻对 | Web 改前 | 托盘同一处 |
+|---|---|---|
+| 卡片 -> 趋势图 | 12 | — |
+| 趋势图 -> 筛选框 | 10 | — |
+| **筛选框 -> 表格** | **0** | **16**(`_BLOCK_GAP`) |
+| 表格 -> 提示行 | 8 | — |
+
+`.tw` 那条规则原来只有 `overflow-x:auto`, 一个 margin 都没有; 而 `#q` 是 `inline-block`、
+自己也不带 margin —— 于是筛选框底边与表头顶边**贴在一起**, 输入框直接磨在表头上。
+
+为什么是缺陷而不是"紧凑":
+
+- **§177 已经把规矩立好了**: 区块间隙 = 行距的一半 = 16, 且不许小于同一渲染里的视觉行间隙。
+  Web 表格的行盒是 `padding 8*2 + line-height 15 + border 1 = 32`, 视觉行间隙 16px ——
+  这一处 0px 连自己的行间隙都赢不过, 比托盘改前的 4/16 更极端。
+- **§173/§175/§178 三轮修的都是「相邻控件 0px 磨在一起」, 但全在托盘侧。** Web 侧同一类
+  毛病从来没被扫过 —— 这是第一次。前三轮的外部参照(AIDA64 没有一处相邻控件 0px 贴在一起)
+  同样适用于 Web。
+- 两个面在同一件事上差了一整个区块间隙: 用户在托盘里看到筛选栏与表格分明是两块, 在浏览器里
+  它们粘成一块。跨面一致性是这个项目反复守的东西(§160/§161/§170/§174 都是), 这一处漏了。
+
+### 取值与属主
+
+取 **16**, 与托盘 `_BLOCK_GAP` 同数 —— 不是新拍一个数, 是把 §177 那把尺的输出接到 Web 侧。
+
+属主放在**表格身上**(`.tw` 声明自己的 `margin-top`), 不在 `#q` 那边写 `margin-bottom`。
+每个间隙只许一个属主(§162), 两边都写会叠成 32px。
+
+探针 `.tmptest/_probe185.py` 把两个方案各试了一遍(10/12/16 三档):
+
+| 方案 | spark->q | q->tw | tw->hint | cards->spark |
+|---|---|---|---|---|
+| 改前 | 10 | **0** | 8 | 12 |
+| A `.tw` margin-top=16 | 10 | **16** | 8 | 12 |
+| B `#q` margin-bottom=16 | 10 | **16** | 8 | 12 |
+
+**两方案都不折叠**(`#q` 是 inline-block, 不参与相邻块级 margin 折叠), 几何上等价。所以选属主
+看的是语义: 这是「表格区块」的上边距, 不是「输入框」的下边距。其余三处间隙一个像素没动。
+
+### 改动
+
+- `gpu_monitor.py` `_PANEL_STYLE`: `.tw{overflow-x:auto}` -> `.tw{overflow-x:auto;margin:16px 0 0}`,
+  上方补 9 行注释(改前为什么是 0 / 与托盘同数 / 属主为什么在表格身上 / 两方案都不折叠)。
+- `tests/test_gpu_monitor.py`
+  - 新增 `WebPanelFilterToTableGap` 5 条(见下)。
+  - **修一处整串匹配的脆弱镜像**: `WebPanelResponsive.test_the_table_scrolls_instead_of_breaking_the_layout`
+    原来断言 `".tw{overflow-x:auto}"` **整个字符串**, 补 margin 之后当场红 —— 而它要守的
+    「横向滚动」一个像素都没坏。改成 `_css_block(gm._PANEL_STYLE, ".tw")` 抠出规则再钉
+    `overflow-x:auto` 属性。整串匹配把「这条规则里还有别的属性吗」也当成了契约。
+- `README.md`: 新增 §185 条目。
+
+### 守卫怎么写的
+
+新类 `WebPanelFilterToTableGap` 5 条。**不引入浏览器依赖** —— 与仓库既有取舍一致(全套单测
+只用静态 CSS 解析 + 真 Tk)。真浏览器那一步是本轮的探针证据, 记在本节里; 守卫钉的是
+「CSS 声明的形状」与「跨面同数」这两件可离线验的事。
+
+1. `test_the_table_block_declares_its_own_top_margin`: `.tw` 必须明写 `margin:Npx 0 0` 且 N > 0,
+   同时 `overflow-x:auto` 还在。
+2. `test_the_gap_matches_the_tray_block_gap`: 跨面同数, == 托盘 `_BLOCK_GAP`。
+3. `test_the_gap_beats_the_web_row_gap`: 区块间隙 >= Web 表格自己的视觉行间隙。**行间隙从
+   `th,td` 的 padding 现算**(`padding_y * 2`), 不拿写死的数 —— 与托盘那边「`_ROW_H` - linespace」
+   是同一个口径的两面。顺带钉 `_BLOCK_GAP * 2 == _ROW_H`。
+4. `test_only_one_owner_declares_this_gap`: `#q` 的规则里不许出现 `margin`(双属主会叠成双倍)。
+5. `test_the_filter_box_still_precedes_the_table`: 结构前提 —— `#q` 在 `.tw` 之前。没有这条,
+   有人把输入框挪到表格下面, 三条几何断言照样绿, 而它们守的那处间隙已经不存在了。
+
+### 验证结果
+
+- 新类 5 条隔离单跑 OK; 与 `WebPanelResponsive` 一起 7 条 OK。
+- 全量两种跑法: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 755 tests ... OK`(40.9s)、
+  `python -X utf8 -B -m unittest discover -s tests` `Ran 755 tests ... OK`(43.3s)。
+  基线 750(含在飞的 §182/§183/§184), +5。
+- 改后真浏览器复量: `q -> tw` 0 -> **16px**, 其余三处(10 / 8 / 12)一个像素没动。
+
+### 变异验证(7 条, 全红)
+
+脚本 `.tmptest/_mut185.py` / `_mut185b.py`, `finally` 还原 + 还原后复跑绿。
+
+- M1 `.tw` 退回只有 `overflow-x:auto` -> 红 3 条。
+- M2 margin-top 写成 0 -> 红 3 条。
+- M3 margin-top 写成 8(小于行间隙 16) -> 红 2 条。
+- M4 margin-top 写成 12(跨面不同数) -> 红 2 条。
+- M5 `#q` 也声明 `margin:0 0 16px`(双属主) -> 红 1 条(属主那条)。
+- M6 托盘 `_BLOCK_GAP` 16 -> 12 -> 红 2 条。
+- M7 托盘 `_BLOCK_GAP` 16 -> 20 -> 红 2 条。
+
+### 踩过的坑
+
+- **`_BLOCK_GAP = 16` 是 `_FORM_BLOCK_GAP = 16` 的子串。** M6 第一版用裸
+  `orig.replace("_BLOCK_GAP = 16", "_BLOCK_GAP = 12", 1)`, 命中的是**前面那个**
+  `_FORM_BLOCK_GAP`(它在文件里排第 385 行, `_BLOCK_GAP` 在第 432 行), 于是 `_BLOCK_GAP`
+  根本没变, 变异**假绿**。一度以为是 import 缓存或 pyc, 查了 `gt.__file__` 与运行时值才
+  发现文件里仍是 16。**教训: 常量名互为子串时锚点必须带行首换行**(`"\n_BLOCK_GAP = 16\n"`),
+  并且断言 `count == 1`。改成行首锚定后 M6/M7 都红。
+- **两个源文件的行尾不一样**: `gpu_tray.py` / `tests` / `README.md` 是纯 **LF**,
+  而 `gpu_monitor.py` 是纯 **CRLF**(3473 行全 CRLF)。同一轮里改两个文件就得各按各的行尾写
+  锚点。§184 刚记下「工作副本行尾变了」, 这一轮又发现**不是全仓统一变的**。开工逐文件验。
+- **整串匹配的 CSS 断言会被"加一个属性"打穿**: `WebPanelResponsive` 那条盯的是横向滚动,
+  却把整条规则的字面量当成了契约。加 margin 与它的职责无关, 它却红了。这类镜像应当抠出
+  规则块再钉自己关心的那个属性(仓库里 `_css_block` 早就有, 只是这条没用)。
+- playwright 装了但**自带 chromium 没下载**(`chromium_headless_shell-1217` 不存在)。
+  不要为此跑 `playwright install`(仓库约定不擅自装东西); 系统里有 Chrome 与 Edge,
+  `pw.chromium.launch(executable_path=...)` 指过去即可。
+
+### 顺带发现(未改, 记档)
+
+1. **本轮把托盘侧全量重量了一遍, 结论是健康的** —— 记下来免得下一轮重复劳动:
+   - 主面板四个区块间隙全是 16(`_BLOCK_GAP`), 趋势图->状态区 10(`_SPARK_GAP`, 有跨面参照);
+     账面 676 vs `_PANEL_MIN_H` 680, 多的 4px 被 expand 的表格吃掉, 无害。
+   - 状态区内部 22 / 2 / 22 / 6 = 52, 与 `_STATUS_H` 逐项对上; 末行到窗底真实距离 6px
+     == `_STATUS_BOTTOM_PAD`。
+   - 汇总卡内部上下 10/10 对称(9 的 `_CARD_PAD_Y` + 1px highlightthickness, 账面已含),
+     六张卡横向 gap 全是 8 == `_CARD_GAP`。
+   - 主面板五个区块左右缘在 1040/900/722/650 四个宽度下全部 8/8 对齐, 状态区两行 Label
+     的绝对左缘也是 8。
+   - 已有的八对跨面间距(card padding X/Y、cards gap、card label gap、spark height/gap、
+     status line gap、counters gap)与表格行盒**全部一致**。
+2. **Web 侧还剩两处没有守卫的相邻对**: 趋势图 -> 筛选框(10, 来自 `.sparkwrap` 的
+   `margin-bottom`, 与 `_SPARK_GAP` 同数但没有专门守卫盯这一处)、表格 -> 提示行(8, 来自
+   `#hint` 的 `margin-top`)。两处当前值都合理, 但都没有跨面对照 —— 下一轮候选。
+3. 弹泡那 1px `_LINE` 边框实际看不见(§164/§165/§184 记过三次), 仍只记录不修。
+4. 本轮改动已写盘, 与在飞的 §182/§183/§184 一起在工作树里, 未 commit/push。
+
+### 用户决策待办
+
+1. §182/§183/§184/§185 四节的代码+测试都已写盘未 commit/push, 等放行。§182/§183 的 HANDOFF
+   节仍未写(本轮只补了 §185), 提交前需要补齐或明确分几条提交。
+2. 现网同步: 现网 exe 不含 §176-§185; 同步需 build -> 字节码级验包 -> 换活实例, 需用户同意。
+
+## 186. 续一百八十五：Web 趋势图空态不占位 —— 采到第二个点时下方整片跳 30px(布局/跨面)
+
+### 为什么是缺陷
+
+真浏览器实测(Chrome 开 `gm.panel_html(snap, {})`, 探针 `.tmptest/_probe186c.py`):
+
+| 元素 | 空态(history=[]) | 有数据(30 点) | 跳动 |
+|---|---|---|---|
+| `#q` 筛选框 | y=210 | y=240 | **30** |
+| `.tw` 表格 | y=255 | y=285 | **30** |
+| `#hint` 提示行 | y=679 | y=709 | **30** |
+| `#counters` 会话累计 | y=679 | y=709 | **30** |
+
+病因: 趋势图有两条渲染路径(`sparkline_html`, gpu_monitor.py 1515)。点数 < 2 时返回
+`<p class=sparkempty>`, 而 `.sparkempty` 那条规则**只有颜色/字号/margin, 没有高度** ——
+它只占一行文字高(实测 16px)。点数 >= 2 时返回 `.sparkwrap`, 那条明写 `height:46px`。
+于是同一块地方在两种形态下差 30px, 下方所有内容跟着位移。
+
+**这是实时面板, 启动后必然发生一次**: 第一轮采样只有一个点, 走空态; 第二轮起有折线。
+用户打开面板正要点筛选框, 十秒后它从手底下跑掉 30px。休眠/长时间暂停后回来也会再撞一次
+(那条分支的文案是"最近 30 分钟无采样数据")。
+
+**托盘那边早就锁死了**: `spark_box = tk.Frame(root, height=_SPARK_H)` +
+`spark_box.pack_propagate(False)`(gpu_tray.py 2372), 空态也占满 46px, 一个像素不动。
+Web 侧没跟上 —— 与 §170(表格行高)、§185(区块间隙)是同一类跨面漏账: 托盘修了, Web 忘了。
+
+### 改动
+
+- `gpu_monitor.py` `_PANEL_STYLE`: `.sparkempty` 补 `min-height:{_SPARK_H}px`(f-string 接常量,
+  不写字面量 46), 上方补 7 行注释(改前为什么跳 / 托盘怎么锁的 / 为什么用 min-height)。
+- `tests/test_gpu_monitor.py` `SparkGeometryConstants` 补 3 条(见下)。这个类本来就是
+  「趋势图几何常量在两个界面三处代码里必须是同一个数」的归置处, 新守卫放这里而不是另起一类。
+- `README.md`: 新增 §186 条目。
+
+**为什么用 `min-height` 而不是 `height`**: 空态文案有两种 —— "核显占用趋势 (每 10 秒一点)"
+与 "最近 30 分钟无采样数据 (暂停监控或休眠后会出现)"。后者在窄屏上折成两行, 写死 `height`
+会把第二行裁掉, 而那句话正是用户最需要读懂的(它解释了为什么图是空的)。
+
+### 守卫怎么写的
+
+`SparkGeometryConstants` 新增 3 条(原 6 条 -> 9 条), 仍不引入浏览器依赖:
+
+1. `test_the_empty_state_reserves_the_same_height`: `.sparkempty` 必须有 `min-height`,
+   且 == `gm._SPARK_H`。
+2. `test_the_empty_state_uses_min_height_not_height`: 不许写死 `height`(窄屏裁字)。
+   实现上先把 `min-height:Npx` 从块里剔掉再查 `height:Npx`, 否则子串会自己命中自己。
+3. `test_the_tray_locks_the_spark_box_too`: **跨面** —— 托盘的 `spark_box` 仍按 `_SPARK_H`
+   锁高度且仍有 `pack_propagate(False)`。没有这条, 有人把托盘那行去掉, Web 侧守卫照样绿,
+   而两个面又开始各跳各的。
+
+### 验证结果
+
+- `SparkGeometryConstants` 9 条隔离单跑 OK。
+- 全量两种跑法: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 758 tests ... OK`(41.6s)、
+  `python -X utf8 -B -m unittest discover -s tests` `Ran 758 tests ... OK`(41.0s)。
+  基线 755(含在飞的 §182-§185), +3。
+- 改后真浏览器复量: 空态与有数据两种形态下 `#q` / `.tw` / `#hint` / `#counters` 的 y
+  **完全相同**(240 / 285 / 709 / 709), 跳动全部归零。
+
+### 变异验证(7 条, 全红)
+
+脚本 `.tmptest/_mut186.py` / `_mut186b.py`, `finally` 还原 + 还原后复跑绿。
+
+- M1 删 `min-height`(退回改前) -> 红 1 条。
+- M2 `min-height` 写成 16(一行字高) -> 红 1 条。
+- M3b CSS 写字面量 46 **同时** `_SPARK_H` 改 60 -> 红 2 条。
+- M4 改成写死 `height` -> 红 2 条。
+- M5 托盘去掉 `pack_propagate(False)` -> 红 1 条(跨面那条)。
+- M6 托盘 `spark_box` 高度改字面量 46 -> 红 1 条(跨面那条)。
+
+### 踩过的坑
+
+- **"接常量"这类变异必须同时改常量本身, 否则假绿。** M3 第一版只把 CSS 的
+  `min-height:{_SPARK_H}px` 换成字面量 `min-height:46px`, 而 `_SPARK_H` 仍是 46 ——
+  两边等值, 当然绿, 什么都证明不了。补成 M3b(同时把 `_SPARK_H` 改成 60)才红。
+  这与 §163 的 M4/M5、§176 的 G2 是同一个形状: **镜像/常量类变异要选足够大的步长,
+  或者两边一起动**。§185 刚踩过常量名互为子串的坑, 这一轮是同类问题的另一面。
+- **空态与有数据是两条渲染路径, 只量一条会漏。** 第一次审计(`_audit186.py`)用的是
+  `history=[]`, 量到 `#spark -> #q` 间隙 10px、两边 margin 都是 0, 一度以为有个来历不明的
+  10px。查下去才发现那是 `.sparkempty` 自己的 `margin-bottom`, 而 `.sparkwrap` 根本没出现。
+  **教训: 带空态分支的组件, 两条路径都要量。**
+
+### 顺带发现(未改, 记档)
+
+1. **Web 全部相邻对已量完, 除本轮这处外都健康**(浅色/深色两套主题各量一遍, 数值完全一致):
+   `h2->#policy` 8、`#policy->#gpuinfo` 2、`#gpuinfo->#cards` 10、`#cards->#spark` 12、
+   `#spark->#q` 10(== 托盘 `_SPARK_GAP`)、`#q->.tw` 16(§185 刚修)、`.tw->#hint` 8。
+2. **`#hint -> #counters` 量到 0px, 但那是空元素**: `#hint` 内容为空时高度 0,
+   `#counters` 的 `margin-top:2px` 与它折叠后贴着。有内容时不是 0。**不是缺陷**, 别误修。
+3. §185 记的两处「没有守卫的相邻对」到此复核: `#spark->#q` 的 10px 两条路径都对得上
+   `_SPARK_GAP`, `.tw->#hint` 的 8px 来自 `#hint` 自己的 margin-top。两处值都合理,
+   仍缺专门的跨面守卫 —— 下一轮候选(优先级低于已发现的真实缺陷)。
+4. 弹泡那 1px `_LINE` 边框实际看不见(§164/§165/§184 记过三次), 仍只记录不修。
+5. 本轮改动已写盘, 与在飞的 §182-§185 一起在工作树里, 未 commit/push。
+
+### 用户决策待办
+
+1. §182-§186 五节的代码+测试都已写盘未 commit/push, 等放行。§182/§183 的 HANDOFF 节仍未写
+   (本轮只补了 §186), 提交前需要补齐或明确分几条提交。
+2. 现网同步: 现网 exe 不含 §176-§186; 同步需 build -> 字节码级验包 -> 换活实例, 需用户同意。
+
+## 187. 续一百八十六：回退字族下两个对话框又不对称 —— §184 的现算只做了"涨"那一半(布局)
+
+### 为什么是缺陷
+
+§184 把两个对话框的窗高改成按内容现算, 但循环里留了半截:
+
+```python
+if got > _SETTINGS_MIN_H:
+    root.geometry("460x%d" % got)
+elif got < _SETTINGS_MIN_H:
+    root.geometry("460x%d" % _SETTINGS_MIN_H)   # <- 把保底当硬地板
+```
+
+详情窗那边是 `if got > _DETAIL_MIN_H:` 单向, 效果一样。**内容比保底矮时窗高停在保底上**,
+多出来的像素没有去处(表单框不 expand), 照旧沉到按钮下方 —— §184 修的那个病根原样复发,
+只是触发条件从"窗高写死太大"换成了"内容变小"。
+
+**这不是构造出来的场景。** `_rebuild_fonts`(gpu_tray.py 887)的候选字族是
+`("Segoe UI Variable Text", "Segoe UI", "Tahoma")`, 字号固定 9。**Win10 没有 Variable 字体,
+必走第二候选 Segoe UI**; 更老的机器走 Tahoma。真渲染实测(改前, 探针 `.tmptest/_probe187.py`
+/ `_probe187b.py`):
+
+| 字族(9号) | 设置窗内容 | 设置窗上/下 | 详情窗内容 | 详情窗上/下 |
+|---|---|---|---|---|
+| Segoe UI Variable Text | 516 | 8/8 | 316 | 8/8 |
+| **Segoe UI**(第二候选) | 498 | 8/**26** | 306 | 8/**18** |
+| **Tahoma**(第三候选) | 501 | 8/**23** | 313 | 8/**11** |
+| MS Sans Serif | 487 | 8/**37** | 303 | 8/**21** |
+| Microsoft YaHei UI | 514 | 8/**10** | — | — |
+| Arial | 498 | 8/**26** | — | — |
+
+只有本机默认那一档是对的。**§184 的验证全部跑在默认字体上**, 所以当时全绿。
+
+### 改动
+
+- `gpu_tray.py` `_settings_build` / `_detail_build` 收尾: 现算循环改成**无条件**
+  `root.geometry("WxH" % got)`, 删掉 `if got > 保底` / `elif got < 保底` 两种半截写法。
+  两处注释各补一段(为什么两个方向都要跟 / 回退字族实测数字 / 保底不是下限)。
+- **保底常量的语义澄清**: `_SETTINGS_MIN_H` / `_DETAIL_MIN_H` 只是**初始** geometry 与
+  账面参照, **不是下限**。`reqheight` 已经把控件自己的请求算进去了, 按它设窗高不会压平
+  任何东西 —— 压平只发生在窗高 < 内容时, 而这里设的就是内容本身。
+- `tests/test_gpu_monitor.py` `DialogsHaveSymmetricTopAndBottomPad` 补 2 条(见下)。
+- `README.md`: 新增 §187 条目。
+
+### 守卫怎么写的
+
+1. `test_symmetry_survives_the_fallback_fonts`: 遍历本机真装着的回退字族
+   (Segoe UI / Tahoma / MS Sans Serif / Microsoft YaHei UI), 每个字族真建两个窗,
+   量上下留白相等且 == `_DIALOG_PAD_Y`、窗高 == `reqheight`、按钮没被压平。
+   **两条防空转断言**: `tried > 0`(至少装上一个候选字族)、`shorter > 0`
+   (**至少有一档内容真的比保底矮**)。没有后者, 这条用例可能全程走"涨"那一支,
+   与 §184 已有的宽字体守卫重复, 什么新东西也没验。
+2. `test_the_floor_is_not_used_as_a_hard_minimum`: 静态 —— 现算收尾里不许出现
+   `elif got < 保底` 或 `if got > 保底`。真渲染那条抓不到"有人把半截写法加回来,
+   但本机所有字族恰好都不比保底矮"。
+
+### 验证结果
+
+- `DialogsHaveSymmetricTopAndBottomPad` 7 条隔离单跑 OK(原 5 + 新 2)。
+- 相关五类 18 条一起跑 OK。
+- 全量两种跑法: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 760 tests ... OK`(50.9s)、
+  `python -X utf8 -B -m unittest discover -s tests` `Ran 760 tests ... OK`(49.6s)。
+  基线 758(含在飞的 §182-§186), +2。
+- 改后实测: 六个字族 x 两个窗**全部 8/8**; 详情窗三种形态(常规 8 行 / gone 9 行 /
+  长路径折行)也都 8/8, 按钮满血 28px。
+
+### 变异验证(5 条, 全红)
+
+脚本 `.tmptest/_mut187.py`, `finally` 还原 + 还原后复跑绿。
+
+- M1 设置窗退回 §184 原样(硬地板 elif) -> 红 2 条。
+- M2 详情窗退回只涨不收 -> 红 2 条。
+- M3 设置窗只涨不收(去掉 elif) -> 红 2 条。
+- M4 详情窗加硬地板 elif -> 红 2 条。
+- M5 设置窗现算整段删掉 -> 红 3 条。
+
+### 踩过的坑
+
+- **一个机制有两个方向时, 两支都要有守卫。** §184 写了「宽字体漂移」守卫, 那一支
+  内容比保底**高**, 走的是"涨"; 而"收"那一支从来没被量过, 于是半截实现带着一条
+  绿灯的漂移守卫过了整整两轮(§184 -> §186)。**教训: 写完"跟着内容走"这类机制,
+  先问它在两个方向上分别做什么, 再各写一条守卫。**
+- **`tkfont.families()` 需要活的 Tk root**: 前面两个窗都 destroy 掉之后再调,
+  报 `RuntimeError: Too early to use font.families(): no default root window`。
+  单开一个隐藏 root 查字族、查完就收。
+- **验证不能只跑在默认字体上。** §184 的全部实测(包括变异验证)都在本机默认的
+  Segoe UI Variable Text 上做的, 而缺陷恰恰只在**回退**字族上现形。凡是与字体度量
+  挂钩的几何契约, 至少要覆盖一档真实回退候选。
+
+### 顺带发现(未改, 记档)
+
+1. **详情窗的动态形态已复核健康**: 常规 8 行 316、gone 分支 9 行 364(首行"注意"折成
+   两行占 48px)、长路径折行 348(路径行 64px), 三种形态上下都是 8/8, 按钮满血。
+2. **设置窗对名单内容长度不敏感**: 空名单与 20+20 条长名单实测窗高都是 516 ——
+   名单 Text 是固定 `height=3` 行 + 自带滚动, 不随内容长高。这是设计, 不是缺陷。
+3. 弹泡那 1px `_LINE` 边框实际看不见(§164/§165/§184 记过三次), 仍只记录不修。
+4. 本轮改动已写盘, 与在飞的 §182-§186 一起在工作树里, 未 commit/push。
+
+### 用户决策待办
+
+1. §182-§187 六节的代码+测试都已写盘未 commit/push, 等放行。§182/§183 的 HANDOFF 节仍未写
+   (本轮只补了 §187), 提交前需要补齐或明确分几条提交。
+2. 现网同步: 现网 exe 不含 §176-§187; 同步需 build -> 字节码级验包 -> 换活实例, 需用户同意。
+
+## 188. 续一百八十七：高 DPI 缩放下主面板底部状态被裁 —— 保底与状态区框高都写死默认档账面(布局)
+
+### 为什么是缺陷
+
+§187 的教训是「验证不能只跑默认字体」。本轮把同一条应用到**主面板**, 变量换成
+**`tk scaling`**(DPI 缩放)。查出**两层**缺陷, 缺一层都修不干净。
+
+**第一层: `_PANEL_MIN_H = 680` 是默认缩放下的账面。** 缩放放大内容后 680 不够,
+pack 从后声明的区块身上扣, 状态区首当其冲:
+
+| tk scaling | 状态区实占/请求 | 第二行 Label 实占/请求 |
+|---|---|---|
+| 1.335(本机 133%) | 52/52 | 22/22 |
+| 1.501(150%) | 52/52 | 22/22 |
+| **1.748(175%)** | **49/52** | **19/22** |
+| **2.000(200%)** | **42/52** | **12/22** |
+| **2.497(250%)** | **28/52** | **1/22** |
+
+**第二层: `_STATUS_H = 52` 把框锁死。** 就算窗高够了, 框里那两行仍被裁 ——
+Label 的请求高随缩放变(探针 `.tmptest/_probe188d.py`):
+
+| tk scaling | Label 请求高 | 两行所需 | _STATUS_H |
+|---|---|---|---|
+| 1.000 | 18 | 44 | 52(够) |
+| 1.335 | 22 | 52 | 52(刚好) |
+| **1.500** | 25 | **58** | 52(不够) |
+| **1.750** | 27 | **62** | 52 |
+| **2.000** | 30 | **68** | 52 |
+| **2.500** | 36 | **80** | 52 |
+
+175% / 200% 是 Windows 笔记本的常见档位, **不是构造场景**。第二行"本次启动:
+采样 N 轮 / 命中 M 次 / 迁移 K 个"是用户判断监控到底有没有在干活的唯一依据 ——
+250% 下它只剩 **1px**, 等于没有。
+
+与 §14391ee 记的 630 那一档是同一个症状(状态区被压 48/52, 第二行下半截被切),
+只是触发条件从"保底数字写小了"换成"缩放把内容放大了"。
+
+### 改动
+
+- `gpu_tray.py` `_panel_build` 状态区: 框高从 `height=_STATUS_H` 改成
+  `height=max(_STATUS_H, _status_need)`, `_status_need` 由一个**真 Label 探针**现算
+  (`2 * reqheight + _STATUS_LINE_GAP + _STATUS_BOTTOM_PAD`)。低 DPI 下仍是 52
+  (账面比实测宽裕), 高 DPI 下跟着长。
+- `gpu_tray.py` `_panel_build` 收尾(`refresh()` 之前): 补一段按 `reqheight` 提升窗高的
+  循环(最多三遍), **只涨不收** —— 面板可以拖大, 用户摆的尺寸算数(与两个不可拖的
+  对话框不同, 那两个窗高就该等于内容); 且钳到 §182 那道屏幕上界
+  (`min(got, max(_sh - _PANEL_TASKBAR_RESERVE, _PANEL_MIN_H))`)。
+- `tests/test_gpu_monitor.py`: 新增 `PanelFloorFollowsTheDpiScaling` 6 条。
+- `README.md`: 新增 §188 条目。
+
+### 守卫怎么写的
+
+新类 6 条, **自带夹具, 不复用 `PanelBlockGapBeatsTableRowGap._build`** —— 那个 helper
+在建窗之后又 `win.geometry("1040x_PANEL_MIN_H")` 覆盖一次, 正好把现算结果抹掉,
+拿它量这件事永远是绿的。
+
+1. `test_no_block_is_squeezed_at_any_scaling`: 五档缩放(1.0/1.25/1.5/2.0/2.5)下
+   每个顶层区块 `winfo_height() >= winfo_reqheight()`。
+2. `test_both_status_lines_stay_full_height`: 直接量到**里面那两行 Label**上 ——
+   区块整体没被压不等于里面没被裁(框锁了高度, Label 仍可能被 pack 压)。
+   另钉框高 >= `_STATUS_H` 且 >= 两行所需之和。**不钉 `== _STATUS_H`**: 那正是本轮
+   修的东西, 高 DPI 下它就该长。
+3. `test_the_floor_grows_past_the_static_budget`: 250% 下窗高必须真的**超过**
+   `_PANEL_MIN_H`。没有这条, "永远设成 680"也能让前两条在低 DPI 下绿。
+4. `test_the_panel_recomputes_its_floor_in_code`: 静态钉现算循环存在且提到屏幕上界。
+5. `test_the_recompute_respects_the_screen_ceiling`: 静态钉 `min()` 钳制 + 真渲染量
+   2.0/2.5 两档窗高不越过上界。**这条是变异验证补出来的**(见下)。
+6. `test_the_panel_never_shrinks_a_user_sized_window`: 静态钉 `got > cur[1]` 与
+   `_new > _h` 两个方向判断。
+
+### 验证结果
+
+- 新类 6 条隔离单跑 OK; 相关四类 46 条一起跑 OK。
+- 全量两种跑法: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 766 tests ... OK`(65.4s)、
+  `python -X utf8 -B -m unittest discover -s tests` `Ran 766 tests ... OK`(64.4s)。
+  基线 760(含在飞的 §182-§187), +6。
+- 改后实测: 五档缩放下各块无压扁, 状态区两行 Label 全部满血。
+
+### 变异验证(5 条, 全红)
+
+脚本 `.tmptest/_mut188.py`, `finally` 还原 + 还原后复跑绿。
+
+- M1 删掉面板保底现算 -> 红 3 条。
+- M2 状态区框高退回写死 `_STATUS_H` -> 红 1 条(**第二层缺陷单独的回归锁**)。
+- M3 现算改成无条件设(会缩用户窗) -> 红 1 条。
+- M4 去掉屏幕上界钳制 -> 红 1 条。
+- M5 状态区探针只算一行 -> 红 1 条。
+
+**M4 第一版是绿的**: 当时只有静态那条提到 `_PANEL_TASKBAR_RESERVE`, 而删掉 `min()`
+钳制之后那行字符串还在, 抓不到。补了第 5 条守卫(静态钉完整算式 + 真渲染量两档)才红。
+**教训与 §185 的 M6、§186 的 M3 同源: 变异跑绿先怀疑守卫, 别急着记"这处守不住"。**
+
+### 踩过的坑
+
+- **`_ctl_h` 内部是 `w.grid()`, 不能用在已经 pack 的容器上。** 第一版状态区探针写成
+  `_ctl_h(root, tk.Label, ...)`, 当场 `TclError: cannot use geometry manager "grid"
+  inside ".!toplevel": pack is already managing its content windows`, **整个面板建不出来**
+  (探针里表现为 `winfo_children()` 里一个 Toplevel 都没有)。改成自己建 Label + `pack()`
+  + `update_idletasks()` + `destroy()`。设置窗那边能用 `_ctl_h` 是因为它的表单框用 grid。
+- **探针改完源码后要重新检查探针本身**: 第一版 `_probe188c.py` 在建窗**之后**才
+  `root.tk.call("tk","scaling",sc)`, 量到的永远是上一档; 而 `_probe188b/c` 里还留着
+  `win.geometry("1040x_PANEL_MIN_H")` 这一行, 把源码刚设好的窗高覆盖掉 —— 改完源码
+  复量仍是"没修好"的假象。**探针里的每一句几何设置都要问一遍它会不会掩盖被测行为。**
+- **两条正确的规矩可能在同一台机器上互相冲突**: 「只涨不收」那条原来想真渲染量
+  "用户拖大 200px 后不被缩回", 但本机屏高 864, 内容+200 必然越过 §182 的屏幕上界,
+  量到的 845 是**钳制**结果而不是"缩回"。拿它当判据会把两条都对的规定判成矛盾。
+  改成只钉源码方向判断, 并把这个理由写进用例文档串。
+
+### 顺带发现(未改, 记档)
+
+1. **主面板对字族不敏感**(与两个对话框相反): 五个候选字族(Segoe UI Variable Text /
+   Segoe UI / Tahoma / MS Sans Serif / Microsoft YaHei UI)9 号下 linespace 全是 16,
+   各块高度与账面完全一致, 无压扁。原因是面板各块要么锁死高度要么由 `_ROW_H` 决定,
+   不像对话框那样按控件自然高度反推 ipady。**§187 那类字族缺陷不会在面板上重演。**
+2. **两个对话框对 `tk scaling` 已经不敏感**: §187 的无条件现算在五档缩放
+   (1.0/1.25/1.335/1.5/2.0)下全部 8/8, 按钮满血。那一轮的修法顺带覆盖了 DPI 这一维。
+3. 弹泡那 1px `_LINE` 边框实际看不见(§164/§165/§184 记过三次), 仍只记录不修。
+4. 本轮改动已写盘, 与在飞的 §182-§187 一起在工作树里, 未 commit/push。
+
+### 用户决策待办
+
+1. §182-§188 七节的代码+测试都已写盘未 commit/push, 等放行。§182/§183 的 HANDOFF 节仍未写
+   (本轮只补了 §188), 提交前需要补齐或明确分几条提交。
+2. 现网同步: 现网 exe 不含 §176-§188; 同步需 build -> 字节码级验包 -> 换活实例, 需用户同意。
+
+## 189. 续一百八十八：托盘表格列宽按内容量重排, 余量只给进程名那一列(布局)
+
+*(新目标「ui 列宽优化」的第一轮。此前 §162-§188 那条线做的是行距/间距/几何;
+列宽这一维度此前从未被系统扫过 —— 托盘表格的默认列宽一直是一个裸字典, 没有守卫。)*
+
+### 为什么是缺陷
+
+`_panel_build` 里默认列宽是一个裸字典:
+
+```python
+defaults = {"name": 180, "pid": 55, "gpu": 55, "igpu": 55,
+            "dgpu": 55, "dmem": 75, "smem": 75, "pref": 160}
+```
+
+没有任何守卫, 也没按内容量过。真渲染实测(探针 `.tmptest/_cw3.py`, 真建面板刷出 12 行,
+`font.measure` 量像素)两处错配:
+
+| 列 | 改前默认 | 列头 px | 内容上界 px | 真正需要 |
+|---|---|---|---|---|
+| pref | **160** | 48 | **104**(`PREF_HIGH_TEXT`) | 116 |
+| dmem / smem | **75** 各 | 45 | 41(七位整数) | 57 |
+| pid | 55 | 18 | 41(七位) | 53 |
+| gpu / igpu / dgpu | 55 各 | 34 | 36("100.0%") | 48 |
+| name | 180 | 24 | 无上限 | 剩下的全部 |
+
+`pref` 白占 56px, 而它**多数行是空字符串**(只有设过独显首选项的进程才有字);
+两个显存列各白占 18px。与此同时长进程名(实测 232px)在 1040/900/722/650 四档窗宽下
+**全部被裁**(改前 name 实际只拿到 218/200/178/169px)。
+
+**第二层更隐蔽**: ttk 的 `stretch` 默认**每一列都是 True**, 窗口拉宽时余量按当前列宽
+**按比例摊给所有列** —— 内容宽度恒定的 pid/百分比/显存跟着一起变胖, 而真正需要空间的
+长进程名只分到其中一份。所以"把固定列改窄"本身不解决问题, 必须同时关掉它们的 stretch。
+
+为什么是缺陷而不是"紧凑":
+
+- 长进程名是这张表**唯一**没有上界的列(路径可以很长), 而它恰恰是用户扫表时最需要看的那一列。
+- 白占的 103px 不是给谁省事的, 是从唯一需要空间的列里扣的。
+- 外部参照(反编译 AIDA64 Engineer 5.20 的二进制 DFM, §159/§162 那份): 没有一处把
+  固定宽度的列拉宽到远超内容。
+
+### 改动
+
+- `gpu_tray.py` 新增列宽常量(跟在 `_ROW_H` 后面, 表格几何归置处):
+  `_COL_PAD_X = 12`(单元格左右留白合计) / `_COL_W_PID = 53` / `_COL_W_PCT = 48` /
+  `_COL_W_MEM = 57` / `_COL_W_PREF = 116` / `_COL_W_NAME = 180`(初始值)。
+  常量块上方 12 行注释写清"内容上界不是猜的"。
+- `gpu_tray.py` `_panel_build`:
+  - `defaults` 字典改用常量;
+  - `tree.column(...)` 加 `stretch=(cid == "name")`, 并把 name 的 `anchor` 改成 `w`
+    (进程名是文字, 居中会让长短名字的首字母参差, 扫一列名字眼睛要来回跳);
+    数字列仍居中(逐位比对方便)。
+- `tests/test_gpu_monitor.py` 新增 `TreeColumnWidthsFitTheirContent` 8 条。
+- `README.md`: 新增 §189 条目。
+
+### 实测结果
+
+| 窗宽 | 改前 name | 改后 name | 固定列 |
+|---|---|---|---|
+| 1040 | 218 | **593** | 一像素不动 |
+| 900 | 200 | **453** | 一像素不动 |
+| 722 | 178 | **275** | 一像素不动 |
+| 650 | 169 | **203** | 一像素不动 |
+
+长进程名(232px)在 722 档起完整显示(改前四档全裁)。650 窄窗仍裁, 但已从 169 涨到 203。
+固定列合计从 530 降到 427, 释放 103px。
+
+### 守卫怎么写的
+
+新类 `TreeColumnWidthsFitTheirContent` 8 条(真 Tk 渲染 + 静态源码钉, 不引外部依赖):
+
+1. `test_every_fixed_column_fits_its_header_and_content`: 每个固定列的宽度 > 列头与
+   最宽可能内容取大。样本用内容上界(pid 七位 / "100.0%" / 七位整数 / `PREF_HIGH_TEXT`),
+   **不拿写死的数比**。
+2. `test_only_the_name_column_stretches`: 只有 name 列 `stretch=1`。
+3. `test_fixed_columns_do_not_move_when_the_window_resizes`: 四档窗宽下固定列宽度集合
+   **逐项相等**, 且各列宽合计 == 表格实占 - 4(ttk 边框)。
+4. `test_a_long_process_name_fits_at_the_default_width`: 长进程名在默认窗宽下完整显示 ——
+   这是本轮的用户可见结果, 单独一条钉住。
+5. `test_the_name_column_is_left_aligned`: name 左对齐, 数字列仍居中。
+6. `test_the_widths_come_from_named_constants`: 默认宽度表不许再写裸数字。
+7. `test_the_pref_column_is_not_wider_than_its_only_text`: pref 列上界。
+8. `test_no_fixed_column_hoards_space`: **推广版上界** —— 任何固定列都不许比
+   「所需 + 2*_COL_PAD_X」更宽。
+
+第 8 条是变异验证补出来的(见下)。
+
+### 验证结果
+
+- 新类 8 条隔离单跑 OK。
+- 全量两种跑法: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 774 tests ... OK`(79.4s)、
+  `python -X utf8 -B -m unittest discover -s tests` `Ran 774 tests ... OK`(104.0s)。
+  基线 766(含在飞的 §182-§188), +8。
+
+### 变异验证(8 条, 全红)
+
+脚本 `.tmptest/_mut189.py`, `finally` 还原 + 还原后复跑绿。
+
+- M1 pref 退回 160 -> 红 2 条。
+- M2 显存列退回 75 -> 红 1 条(**上界守卫补出来之后才红**)。
+- M3 pid 列缩到 30 -> 红 1 条。
+- M4 百分比列缩到 30 -> 红 1 条。
+- M5 所有列都 stretch(退回 ttk 默认) -> 红 5 条。
+- M6 所有列都不 stretch -> 红 4 条。
+- M7 name 改回居中 -> 红 1 条。
+- M8 默认表退回裸数字 -> 红 1 条。
+
+**M2 第一版是绿的**: 当时只有第 7 条 pref 上界守卫, 显存列退回 75(所需 45)它抓不到 ——
+而那与 pref 那一处是同一种浪费。补了第 8 条(推广到所有固定列)才红。
+与 §185 的 M6、§186 的 M3、§188 的 M4 同一形状: **变异跑绿先怀疑守卫。**
+
+### 踩过的坑
+
+- **探针的快照格式错了两轮**: `_refresh_tree` 读的是 `snap["util_by_pid"]` 这类
+  `*_by_pid` 字典, 不是 `procs` 列表。第一版探针用 `procs`, 表格一行都没刷出来
+  (`rows=0`), 而我一开始读成"表格没数据正常" —— 差点据此得出"没有裁切"的结论。
+- **`object.__new__(TrayApp)` 绕过 `__init__`, `_name_cache` / `_pref_cache` 得自己补**,
+  否则 `_safe_refresh` 静默吞掉 AttributeError(日志里才有), 表现同样是一行都不刷。
+  面板夹具的属性清单: `_ui_root` / `_ui_windows` / `panel_open` / `lock` /
+  `_last_render_sig`(§181 的刷新闸)/ `config_path` / `sort_state` / `snapshot` /
+  `filter_text` / `_name_cache` / `_name_ts` / `_pref_cache` / `_pref_ts`。
+- **here-string 里的双引号**: 补丁脚本写 `self.assertIn("stretch=(cid == "name")", ...)`
+  会把 Python 源码写成 SyntaxError(嵌套双引号)。用单引号包外层。
+
+### 顺带发现(未改, 记档)
+
+1. **650 窄窗下长进程名仍被裁**(203 < 232)。要彻底解决需要横向滚动或省略号 ——
+   表格已经有横向滚动条(表格列宽合计 630 < 表格实占 634, 差额 4px 是 ttk 边框),
+   但列宽合计与表格实占的关系需要单独确认。**下一轮候选**。
+2. **`panel_ui.json` 里的 `widths` 会覆盖默认值**: 用户拖过的列宽存在那里,
+   `defaults` 只在没有存档时生效。所以老用户(存过 widths)不会立刻看到本轮的变化 ——
+   同步现网时这一点要说清楚, 或者考虑给"重置列宽"留个入口。
+3. **CLI 那边的列宽对齐有守卫**(tests 2490/2532 行, 中文表头按显示宽度对齐),
+   托盘表格这边没有对应的一条 —— 两边的列宽口径本来就不同(CLI 是等宽文本),
+   但"表头不许比数字列宽"这个道理两边都成立。
+4. 弹泡那 1px `_LINE` 边框实际看不见(§164/§165/§184 记过三次), 仍只记录不修。
+5. 本轮改动已写盘, 与在飞的 §182-§188 一起在工作树里, 未 commit/push。
+
+### 用户决策待办
+
+1. §182-§189 八节的代码+测试都已写盘未 commit/push, 等放行。§182/§183 的 HANDOFF 节仍未写
+   (本轮只补了 §189), 提交前需要补齐或明确分几条提交。
+2. 现网同步: 现网 exe 不含 §176-§189; 同步需 build -> 字节码级验包 -> 换活实例, 需用户同意。
+
+## 190. 续一百八十九：存档的列宽能把别的列全推出视口, 用户拖的 name 宽度也从来没生效过(布局)
+
+### 为什么是缺陷
+
+§189 修的是**默认**列宽; 存档的列宽是另一条路 —— 用户拖过之后存在 `panel_ui.json`,
+下次开面板直接覆盖默认值。读档原来只过滤「正整数」, 于是两个极端都合法:
+
+| 存档 | 改前列宽合计 | 表格实占 | 后果 |
+|---|---|---|---|
+| name=5000 | 5427 | 1024 | **八列全部推到视口外** |
+| all=1 | 8 | 1024 | 七列压成 1px, 内容一个字都看不见 |
+
+实测 bbox(5000 那档): name 起 x=1、pid 起 x=5001, 而表格实占 1040 ——
+用户看到的是一张**空表**, 得横着拖很久才找得到数据。
+
+**第二条更隐蔽, 而且是 §189 自己引入的**: 用户拖出来的 name 宽度**从来没生效过**。
+ttk 的 stretch 列 width 会被容器改写(实测: 请求 200 -> 实占 748), 所以 §189 让 name
+独占 stretch(True) 之后, 存档里的 name 宽度存了、记了, 下次开面板就被容器改回去。
+§189 的守卫只量「当前这一次的实占宽度」, 抓不到「用户拖的那一下从来没落地」。
+
+### 改动
+
+- `gpu_tray.py` 新增 `_col_width_limits()`(按**当前字体**现算上下限)与
+  `_resolve_col_widths()`(夹区间 + 守总量)。
+  - **下限** = max(列头, 该列最宽可能内容) + `_COL_W_MIN_PAD`(4)。
+    样本与 §189 同款(pid 七位 / "100.0%" / 七位整数 / `PREF_HIGH_TEXT`)。
+  - **固定列的上限** = 下限 + `_COL_W_DRAG_QUOTA`(40): 内容宽度恒定, 再宽只是空白;
+    但不该把用户的拖动整个作废, 所以留一份配额。
+  - **name 的上限** = 表格实占减去其余固定列的下限, 再加上所有配额。
+  - **总量守恒**: 超了就先砍 name(它富余最多), 再按各自「超出下限的量」比例削其余列。
+  - 上下限**按当前字体现算**, 不写死像素: 列头是中文("核显%"), 宽度随字体而变 ——
+    §187 的教训(回退字族下写死的数字全都不准)在列宽这一维同样成立。
+- `gpu_tray.py` `_load_ui_state`: 存档读进来就过一遍 `_resolve_col_widths`。
+- `gpu_tray.py` `_panel_build`:
+  - 所有列 `stretch=False`(§189 是 name 独占 stretch)。
+  - 收尾按「表格实占减去其余列」与「用户存的那个数」取小者现算 name 宽度;
+    再按**这个窗的真实宽度**守一次总量(读档那步守的是 1040 的账, 而用户
+    可能开着 650 宽的窗 —— 那一档实测会漏)。
+  - 整段包在 try/except 里: `TrayPanelBuildFailureIsLoud` 那个测试把整个
+    `tk` 模块 mock 掉, `tree.winfo_width()` 返回 MagicMock, `int()` 抛
+    TypeError, 而 `_panel_build` 的总 except 会把它当成「面板建失败」→
+    `root.destroy()` → 那条保险丝当场红。**判据算错时不能炸掉整个窗。**
+- `tests/test_gpu_monitor.py` 新增 `ArchivedColumnWidthsStayOnScreen` 7 条。
+- `README.md`: 新增 §190 条目。
+
+### 实测结果
+
+四档窗宽 x 四种存档组合(共 20 组)实测**没有一列被推出视口**:
+
+| 存档 | 1040 | 900 | 722 | 650 |
+|---|---|---|---|---|
+| 无存档 | name 593 | 453 | 275 | 203 |
+| name=400 | **400** | **400** | 275(受空间夹) | 203(受空间夹) |
+| name=5000 | 593(夹回) | 453 | 275 | 203 |
+| all=1 | name 28, 其余按下限 | 同 | 同 | 同 |
+| all=5000 | 369(削) | 229 | 51 | 28 |
+
+存档 name=400 在 1040/900 两档**真的就是 400**(§189 之后是 593), 用户的拖动落地了。
+
+### 守卫怎么写的
+
+新类 7 条:
+
+1. `test_no_column_is_pushed_out_of_the_viewport`: 四档窗宽 x 四种越界存档, 逐列
+   bbox 右缘不许越出表格实占。
+2. `test_the_total_never_exceeds_the_table`: 列宽合计 <= 表格实占 - 4(ttk 边框)。
+3. `test_a_saved_name_width_is_actually_honoured`: 存档 250/400/500 必须真的生效。
+4. `test_a_saved_name_width_is_capped_by_the_available_space`: 超过可用空间时取可用空间。
+5. `test_no_column_stretches`: 没有列 stretch(它的 width 会被容器改写, 存档失效)。
+6. `test_the_archive_is_clamped_when_read`: 函数级 —— 读档那一步就夹住; 且**上下限
+   本身必须来自内容量**(下限 >= 列头像素, 上限 <= 表格实占推出来的值)。
+7. `test_the_layout_is_clamped_against_the_real_window_width`: 静态 —— 收尾按真实
+   树宽再守一次。
+
+第 6 条里那两句「上下限来自内容量」是变异验证补出来的(见下)。
+
+### 验证结果
+
+- 新类 7 条隔离单跑 OK; §189 那个类 8 条一起跑 OK。
+- 全量两种跑法: `python -X utf8 -B tests/test_gpu_monitor.py` `Ran 781 tests ... OK`(119.4s)、
+  `python -X utf8 -B -m unittest discover -s tests` `Ran 781 tests ... OK`(121.1s)。
+- 跑完整套后 7 个数据/日志文件逐字节不变。
+
+### 变异验证(7 条, 全红)
+
+脚本 `.tmptest/_mut190.py` / `_mut190b.py`, `finally` 还原 + 还原后复跑绿。
+
+- M1 读档不再夹区间(退回只过滤正数) -> 红 2 条。
+- M2 name 改回 `stretch=True`(存档失效) -> 红 2 条。
+- M3 收尾不再按真实树宽守恒 -> 红 2 条。
+- M4 收尾不再现算 name 宽度 -> 红 1 条。
+- M5 守恒时先砍其余列而不是 name -> 红 2 条。
+- M6 区间上限去掉(name 无限大) -> 红 1 条(**补完守卫才红**)。
+- M7 下限去掉(固定列可被压成 1px) -> 红 1 条(**补完守卫才红**)。
+
+M6/M7 第一版是绿的: 那时只钉了「lo <= hi」和「夹回区间」, 而把上限改成 100000 / 下限改成 1
+之后, 夹回的结果仍然落在 lo~hi 之间, 断言照样成立。补了「下限 >= 列头像素」与
+「上限 <= 表格实占推出来的值」两条才红。**与 §185 的 M6、§186 的 M3、§188 的 M4 同一形状:
+变异跑绿先怀疑守卫。**
+
+### 踩过的坑
+
+- **`_ctl_h` 式的探针在 mock 环境会炸**: 整段宽度计算一开始没包 try/except, 而
+  `TrayPanelBuildFailureIsLoud` 把 `gpu_tray.tk` 整个换成 MagicMock ——
+  `tree.winfo_width()` 返回 MagicMock, `int()` 抛 TypeError, 被 `_panel_build`
+  的总 except 当成「面板建失败」→ `root.destroy()` → 保险丝那条用例当场红。
+  现象是「四条毫不相干的用例一起红」(面板失败/状态行空/设置窗没建起来),
+  而根因只在其中一个 Mock 上。**判据算错时不能炸掉整个窗** —— 现在整段都包着,
+  算不出来就跳过。
+- **补丁脚本反复失败把文件改坏了**: 本轮用 python 脚本改 `gpu_tray.py` 时,
+  PowerShell 反复把内层引号吃掉(`python3 -c "..."width"..."` 报 SyntaxError),
+  中途几次 `apply_patch` 又把块改成了嵌套错乱的 try/except, 一度 `py_compile`
+  报 SyntaxError。**教训: 改这种量级的代码块, 补丁脚本要落成 `.py` 文件再跑**
+  (仓库 §176 记过同款坑: 长内容先落独立 .py, 补丁脚本只做 io.open + replace),
+  改完立刻 `py_compile` 自检, 别攒到跑测试才发现。
+- **两个源文件的行尾不同**: `gpu_tray.py` / `tests` / `README.md` 是纯 LF,
+  `gpu_monitor.py` 是纯 CRLF。§189 已记过, 本轮又踩了一次。
+
+### 顺带发现(未改, 记档)
+
+1. **650 窄窗下长进程名仍被裁**(name 203 < 232)。彻底解决需要横向滚动或省略号 ——
+   表格本来就有横向滚动条(§185 量到列宽合计与表格实占差 4px 是 ttk 边框),
+   但「列宽合计超过表格实占时自动出滚动条」这条机制需要单独确认。**下一轮候选**。
+2. **`panel_ui.json` 里的 `widths` 会覆盖默认值**: 老用户(存过 widths)看到的仍是
+   自己拖的宽度, 不会自动变成 §189 那套按内容量算的默认值 —— 这是对的(那是用户的
+   选择), 但同步现网时这一点要说清楚。
+3. 弹泡那 1px `_LINE` 边框实际看不见(§164/§165/§184 记过三次), 仍只记录不修。
+4. 本轮改动已写盘, 与在飞的 §182-§189 一起在工作树里, 未 commit/push。
+
+### 用户决策待办
+
+1. §182-§190 九节的代码+测试都已写盘未 commit/push, 等放行。§182/§183 的 HANDOFF 节仍未写
+   (本轮只补了 §190), 提交前需要补齐或明确分几条提交。
+2. 现网同步: 现网 exe 不含 §176-§191; 同步需 build -> 字节码级验包 -> 换活实例, 需用户同意。
+
+
+## 191. 续一百九十：面板打开后再拖窄, 七列被推出视口 —— 列宽只在建窗那一刻算过(布局)
+
+### 为什么是缺陷
+
+§189/§190 两轮把列宽收拾干净了: 默认列宽按内容量给(§189), 存档列宽夹在区间里(§190)。
+但两者都只算了**建窗那一刻**的表格实占。
+
+§190 之后所有列都是 `stretch=False` —— 因为 stretch 列的 width 会被容器改写,
+用户的拖动就永远不生效。代价是列宽成了定死的数: 之后窗口怎么缩放都不会重算。
+
+真渲染实测(探针, 打开后逐档拖窄):
+
+| 拖到 | 表格实占 | name 列宽 | 被推出视口的列 |
+|---|---|---|---|
+| 1040 | 1024 | 593 | 无 |
+| 900 | 884 | **593** | smem, pref |
+| 722 | 706 | **593** | igpu, dgpu, dmem, smem, pref |
+| 650 | 634 | **593** | **pid, gpu, igpu, dgpu, dmem, smem, pref** |
+
+650 宽下只剩进程名看得见 —— PID / GPU% / 内存全部消失, 而那正是这张表存在的理由。
+用户把面板拖窄是很自然的动作(贴在工作区一侧盯), 撞上的概率不低。
+
+### 改动
+
+- `gpu_tray.py` 新增模块级 `_fit_name_column(tree, cols, want=None)`:
+  按**当前**表格实占重算 name 宽度, 并把七列的总量守回 `tree_w - 4` 以内。
+  - 先给 name 留出它的下限(至少装得下"进程"这个列头), 剩下的预算
+    `tree_w - 4 - floor` 才由七列分。
+  - 七列超出自己下限的那部分按比例**重新分配**该预算, 而不是从现值里减 ——
+    减法遇到整除会剩零头, 总量仍会超预算(实测 all=5000 在 650 宽下 658 > 630)。
+  - `want` 是用户存的 name 宽度; `None` = 没存档, 填满可用空间; 超过可用空间时取可用空间。
+- `gpu_tray.py` `_panel_build` 收尾改成调这个 helper, 并绑定
+  `tree.bind("<Configure>", ...)` —— 窗口尺寸一变就重算。
+  整段包在 try/except 里: `TrayPanelBuildFailureIsLoud` 把整个 `tk` 模块 mock 掉时
+  `winfo_width()` 返回 MagicMock, `int()` 抛 TypeError, 不能让它炸掉整个窗。
+- `tests/test_gpu_monitor.py` 新增 `PanelColumnsRefitWhenTheWindowNarrows` 5 条。
+  `ArchivedColumnWidthsStayOnScreen.test_the_layout_is_clamped_against_the_real_window_width`
+  的静态断言跟着改指 `_fit_name_column`(逻辑搬过去了), 并要求 `_panel_build` 真的调它、
+  真的绑 `<Configure>`。
+- §189 的两条旧断言按新实现更新: `test_only_the_name_column_stretches` →
+  `test_no_column_stretches`(所有列都不 stretch), 列宽合计从 `==` 改成 `<=`。
+
+### 实测结果
+
+| 拖到 | name 列宽 | 列宽合计 | 表格实占 | 出视口 |
+|---|---|---|---|---|
+| 1040 | 593 | 1020 | 1024 | 无 |
+| 900 | 453 | 880 | 884 | 无 |
+| 722 | 275 | 702 | 706 | 无 |
+| 650 | 203 | 630 | 634 | 无 |
+| 回 1040 | 593 | 1020 | 1024 | 无 |
+
+### 守卫怎么写的
+
+新类 `PanelColumnsRefitWhenTheWindowNarrows` 5 条:
+
+1. `test_narrowing_the_window_keeps_every_column_visible`: 1040 → 900 → 722 → 650
+   逐档拖, 每列 bbox 右缘不越出表格实占, 列宽合计 <= 实占 - 4,
+   **且每列宽都必须是正数**(见下)。
+2. `test_the_name_column_shrinks_with_the_window`: 拖窄后 name 必须真的变小。
+3. `test_widening_the_window_gives_the_space_back_to_the_name`: 拉宽后必须变大。
+4. `test_a_lopsided_archive_still_leaves_room_for_the_name`: 七列 slack 不均匀时
+   (pref 落在区间中间, 其余贴上限) name 仍不低于下限。
+5. `test_the_resize_handler_is_bound`: 静态钉 `tree.bind("<Configure>"`。
+
+### 验证结果
+
+- 新类 5 条隔离单跑 OK; §189/§190 两个类 15 条一起跑 OK。
+- 全量两种跑法: `Ran 786 tests ... OK`(146.3s / 148.2s, 本轮复跑实测)。
+- 跑完整套后 7 个数据/日志文件逐字节不变。
+
+### 变异验证(6 条, 全红)
+
+- M1 不绑 `<Configure>` -> 红 5 条。
+- M2 建窗时不调 `_fit_name_column` -> 红 5 条。
+- M3 name 宽度写死不现算 -> 红 4 条。
+- M4 其余列不再守恒 -> 红 1 条。
+- M5 守恒改成"从现值里减"(整除留零头) -> 红 1 条。
+- M6 不给 name 留下限 -> 红 2 条。
+
+M4/M5/M6 第一版都是绿的, 补了两条断言才红:
+- **列宽必须是正数**: 守恒写成"从现值里减"时, 极端情况会算出负宽度
+  (实测 name = -21), 而负数恰好能让"合计"对上 —— 布局却是坏的。
+- **name 不低于下限**: 整除零头会让七列少让一点, name 反而被挤到下限以下。
+- 另外**归档用例必须真的写 `panel_ui.json`**才走得到守恒分支: 第一版新守卫的
+  `_build` 没写存档文件, 所以 M5 一直是绿 —— 加了 `widths` 参数并补一条
+  slack 不均匀的用例才现形。
+
+### 踩过的坑
+
+- **`git checkout HEAD -- README.md` 把已写进工作树的 §189/§190 条目一起丢了**。
+  当时想修 README 的乱码, 没有先确认工作树里 README 是否带着尚未提交的改动。
+  **教训: 回退任何文件前先 `git diff <file>` 看一眼有没有本轮的改动。**
+- 补丁脚本这次仍然被 PowerShell 吃掉内层引号(`python3 -c "..."width"..."` 报
+  SyntaxError), 反复用 `apply_patch` 又把块改成了嵌套错乱的 try/except, 一度
+  `py_compile` 报 SyntaxError。最终是**落成独立 .py 文件再跑**、并且每改一次就
+  `py_compile` 自检才收口 —— 与 §176/§190 记的是同一个坑, 第三次踩。
+
+### 顺带发现(未改, 记档)
+
+1. **650 窄窗下长进程名仍被裁**(name 203 < 232 像素)。这是 name 列本身宽度的
+   上限问题, 与"列被推出视口"是两件事: 现在所有列都在视口内了, 只是名字尾巴
+   被切。要彻底解决需要省略号(ttk.Treeview 不原生支持, 得自己截字符串)或
+   横向滚动。**下一轮候选**。
+2. 弹泡那 1px `_LINE` 边框实际看不见(§164/§165/§184 记过三次), 仍只记录不修。
+3. 本轮改动已写盘, 与在飞的 §182-§190 一起在工作树里, 未 commit/push。
+
+### 用户决策待办
+
+1. §182-§191 十节已 commit(`64bbcb7` fix + `77716c9` docs)、尚未 push, 等放行。
+   §182/§183 的 HANDOFF 节已补齐, §191 节文也已补齐。
+2. 现网同步: 现网 exe 不含 §176-§191; 同步需 build -> 字节码级验包 -> 换活实例,
+   需用户同意。
